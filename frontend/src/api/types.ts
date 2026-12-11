@@ -1,0 +1,91 @@
+// Types mirroring the FastAPI schemas (modules/api). These are written by hand
+// for now; `openapi-typescript` can generate them from /openapi.json later,
+// which the CI drift check (docs/plans/02-frontend-migration.md §8) will use.
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface JobProgress {
+  step: number
+  total: number
+}
+
+export interface JobResult {
+  path?: string
+  filename?: string
+}
+
+export interface Job {
+  id: string
+  task: string
+  status: JobStatus
+  priority: number
+  progress: JobProgress
+  created_at: number
+  started_at: number | null
+  finished_at: number | null
+  result: JobResult | null
+  error: string | null
+  retry_of: string | null
+}
+
+export interface JobEvent {
+  type: string
+  job: string
+  ts: number
+  data: Record<string, any>
+}
+
+export interface ParameterField {
+  key: string
+  type: string
+  min?: number
+  max?: number
+  enum?: (string | number)[]
+  default?: unknown
+  label?: string
+}
+
+export interface ModelDescriptor {
+  id: string
+  name: string
+  family: string
+  tasks: string[]
+  modalities: string[]
+  engine: string
+  enabled: boolean
+  available: boolean
+  safety_variants: Record<string, string[]>
+  parameters_schema: ParameterField[]
+  ui: Record<string, unknown>
+  notes: string
+}
+
+export interface ComponentDescriptor {
+  id: string
+  kind: string
+  compatible_families: string[]
+  safety_variant: boolean
+  format: string
+  enabled: boolean
+  available: boolean
+  notes: string
+}
+
+export interface Registry {
+  models: ModelDescriptor[]
+  components: ComponentDescriptor[]
+  sources: string[]
+}
+
+export interface ImageResult {
+  status: string
+  filename: string
+  download_url: string
+  prompt: string
+  seed: number | null
+  width: number | null
+  height: number | null
+  model: string | null
+  elapsed_s: number
+  image_base64?: string | null
+}

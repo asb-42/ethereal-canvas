@@ -1,0 +1,7 @@
+node_modules/
+coverage/
+*.local
+
+# NOTE: dist/ is intentionally committed. The Python runtime must not require
+# Node, so the built SPA is served by FastAPI as a static directory.
+# See docs/plans/02-frontend-migration.md (D10/D11).
