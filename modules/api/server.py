@@ -19,6 +19,14 @@ callers queue instead of OOMing the box.
 
 Responses return JSON with a ``download_url`` (``GET /v1/files/{name}``).
 Pass ``?inline=true`` to also embed ``image_base64``.
+
+Queued jobs: ``POST /v1/jobs`` enqueues work (one job runs at a time), with
+``/v1/jobs``, ``/v1/jobs/{id}``, ``/v1/jobs/{id}/events`` (SSE) and
+``/cancel`` / ``/retry``. ``/v1/generate`` and ``/v1/edit`` are blocking sugar
+over the same queue.
+
+When ``frontend/dist`` exists it is served at ``/`` (the Vue SPA); otherwise
+the server is API-only.
 """
 
 from __future__ import annotations
@@ -47,6 +55,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from modules.api.jobs import (
@@ -556,6 +565,17 @@ def create_app() -> FastAPI:
         if not path.is_file():
             raise HTTPException(status_code=404, detail="file not found")
         return FileResponse(path, media_type="image/png", filename=filename)
+
+    # Serve the built SPA when it is present. frontend/dist is committed, so a
+    # checkout has a UI without Node. Mounted last, at "/", so it never shadows
+    # the API routes above (/v1, /health, /docs, /openapi.json). Hash routing
+    # means no server-side rewrite is required.
+    dist = REPO_ROOT / "frontend" / "dist"
+    if dist.is_dir():
+        app.mount("/", StaticFiles(directory=str(dist), html=True), name="ui")
+        log.info("serving frontend from %s", dist)
+    else:
+        log.info("frontend/dist absent; API only (Gradio UI remains via scripts/run.sh)")
 
     return app
 
