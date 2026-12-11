@@ -70,6 +70,23 @@ logic. It also lets the UI warn *before* a run ("MiniMax H3 needs ~X GiB; 40
 GiB free — Qwen 2.1 will be unloaded"). This part is useful regardless of
 whether TensorFold is ever adopted, which is why it is in M0.
 
+### 3.1 Deployment targets (unified memory first)
+
+| Tier | Hardware | Memory | Device kind | Status |
+|---|---|---|---|---|
+| Primary | DGX Spark (GB10) | ~128 GB unified | `cuda` (unified) | current |
+| Perspective | Mac Studio (Apple Silicon) | ~256–512 GB unified | `metal`/`mps` | next |
+| Non-target | small discrete GPUs | 8–24 GB VRAM | `cuda` (discrete) | not designed for |
+
+- **Unified memory changes the strategy.** CPU and GPU share one pool, so
+  "offload to CPU" does not create headroom; the planner optimises *residency
+  and unload order*, not offload. Sequential offload stays off by default.
+- **Apple Silicon is a real future path**, so the engine protocol's device
+  kinds include `metal`/`mps` and no engine may assume CUDA-only.
+- **Single node only.** Clustering multiple Sparks is explicitly out of scope
+  for this stage; the hardware layer reports one machine and the runtime is
+  single-pipeline. Nothing is designed around multi-node scheduling.
+
 ## 4. TensorFold — a time-boxed discovery track
 
 ### 4.1 What we actually know
@@ -146,8 +163,9 @@ hardware probe are delivered regardless.
 
 - `EngineManager.select()` routes image/video jobs to `DiffusersEngine` and
   reports the engine + version in provenance.
-- `GET /v1/engines/hardware` reports the GB10 accelerators, memory, and
-  unified-memory flag accurately — independently of TensorFold.
+- `GET /v1/engines/hardware` reports the active box (DGX Spark/GB10 now, Mac
+  Studio/Metal as a supported device kind) — memory, unified-memory flag and
+  target tier — independently of TensorFold.
 - The engine abstraction exists and has a stub engine + tests in M0, so an
   alternative engine can be added without UI/control-plane changes.
 - The TensorFold discovery produces a written verdict and, only if positive,

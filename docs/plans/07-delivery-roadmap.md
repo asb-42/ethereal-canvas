@@ -23,9 +23,10 @@ runnable. The current Gradio UI and `BackendAdapter` keep working until M6.
 - `modules/registry` schema + `builtin.yaml` (Qwen-Image 2.1, 2512/2511, PE
   rewriters, Heretic encoder, MiniMax H3/H3-Image, H3 Qwen3-VL-32B stock +
   abliterated GGUF) with `parameters_schema` for generic UI.
-- `modules/engine/protocol.py`, `hardware.py`, `EngineManager` with
-  `DiffusersEngine` (delegating to the existing `BackendAdapter`) + a `stub`
-  engine.
+- `modules/engine/protocol.py`, `hardware.py` (unified-memory-first;
+  DGX Spark/GB10 primary, Mac Studio/Metal as a device kind), `EngineManager`
+  with `DiffusersEngine` (delegating to the existing `BackendAdapter`) + a
+  `stub` engine.
 - `modules/composition/spec.py` + validation.
 - `model_access` entries for the new checkpoints (H3, H3-Image, Qwen3-VL-32B
   stock/abliterated) — unresolved keys are review-required, not permitted.
@@ -138,10 +139,13 @@ W7 (abliterated) threads through M0→M6 continuously
 | Frontend unit/component | Vitest + MSW | stores, `useJobStream`, `DynamicParameterForm`, stack editor |
 | E2E | Playwright against `EC_ENGINE=stub` | T2I, I2I, T2V, I2V, asset lineage, reproduce/modify |
 | Asset scale | tens of thousands of synthetic records; verify paging/sort/search and bounded dirs | no UI freeze, no flat-dir scan |
-| Memory/perf | peak VRAM/RAM per composition & video length | extends `user_guide.md` tables |
+| Memory/perf | peak unified-memory use per composition & video length | extends `user_guide.md` tables |
+| Hardware matrix | DGX Spark/GB10 (required); Mac Studio/MPS (best-effort) | skip, not fail, on unavailable hardware |
 
 Hardware-dependent tests are skipped (not failed) on machines without the
-GB10 stack, matching the current `tests/` style.
+GB10 stack, matching the current `tests/` style. The app targets large
+unified-memory boxes; 8 GB-VRAM GPUs are not a validation target, and
+multi-Spark clustering is not tested because it is out of scope.
 
 ## 5. Risks & mitigations
 
@@ -157,6 +161,8 @@ GB10 stack, matching the current `tests/` style.
 | Gradio removal regresses a workflow | user pain | Strangler migration; parity gate; Gradio kept until M6 |
 | `frontend/dist` commit drifts from source | stale UI | CI rebuild-and-diff check; pinned lockfile/Node; documented exception (D11) |
 | Licence gate bypassed by a new component path | legal risk | Registry `license_key` required; `model_access.require` in load path; tests |
+| Apple Silicon/MPS parity drifts behind CUDA | perspective Mac Studio target breaks | device-agnostic engine/hardware layer in M0; MPS smoke test; no CUDA-only assumptions |
+| Scope creep toward multi-Spark clustering | complexity explodes | explicitly out of scope; single-node `HardwareProfile`; revisit in a later stage |
 
 ## 6. Effort estimate (rough, single experienced dev)
 
@@ -196,6 +202,9 @@ Resolved in this revision:
   abliterated GGUF (`06` §3.3).
 - **TensorFold** is a low-priority discovery track; engine abstraction early
   (D6, M0/M6).
+- **Hardware target**: DGX Spark (GB10, ~128 GB unified) primary, Mac Studio
+  (~256–512 GB unified) perspective; small-VRAM GPUs not a target; multi-Spark
+  clustering explicitly out of scope for this stage.
 
 Still open:
 
@@ -204,3 +213,5 @@ Still open:
   the extensibility contract in M5 (registry makes it cheap, but the pilot
   should be chosen).
 - **Q6** Asset retention defaults for video/audio (storage-heavy) vs. images.
+- **Q7** When Mac Studio/MPS becomes a release-gating target rather than
+  best-effort (no date assumed in this plan).

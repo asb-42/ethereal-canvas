@@ -212,12 +212,20 @@ class EngineCapabilities:
 
 @dataclass(frozen=True)
 class HardwareProfile:
-    accelerators: list[dict]     # name, kind, memory_total, memory_free, capability
-    unified_memory: bool
+    accelerators: list[dict]     # name, kind (cuda|metal|hip|xpu|cpu),
+                                 # memory_total, memory_free, capability
+    unified_memory: bool         # True on GB10 / Apple Silicon
+    target_tier: str             # "dgx-spark" | "mac-studio" | "unknown"
     cpu_count: int
     system_ram_bytes: int
+    disk_free_bytes: int
     notes: list[str]
 ```
+
+The profile is **unified-memory-first**: on GB10 and Apple Silicon the CPU/GPU
+pool is shared, so the memory planner reasons about total residency and
+unload order rather than "move it to CPU to free VRAM". Single-node only;
+multi-Spark clustering is out of scope (`§9`).
 
 ## 5. Job lifecycle (queued job list)
 
@@ -305,8 +313,11 @@ Preserved and made explicit:
 
 Carried over from `docs/design_rationale.md` unless explicitly revisited:
 
-- No cloud/multi-node orchestration; no background workers beyond the job queue.
-- No multi-user accounts; single-user, single-task concurrency by default.
+- No cloud/multi-node orchestration and **no multi-Spark clustering** in this
+  expansion stage; no background workers beyond the job queue.
+- No multi-user accounts; single-user execution, one running job (queued list).
+- **No small-VRAM-first design.** Offload/quantisation paths are secondary;
+  the target is large unified-memory workstations (DGX Spark, Mac Studio).
 - No database for the *source of truth* (sidecars + Git); SQLite is a cache.
 - No plugin marketplace in this version.
 

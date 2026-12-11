@@ -214,10 +214,15 @@ fallback chain. The component layer multiplies the number of resident things
 - The **provenance-visible** memory plan is produced before a run: which
   models load, which unload, expected peak. Reuse the measured table in
   `modules/memory/manager.py` and the calibration notes in `docs/user_guide.md`.
-- **Sequential offload stays off on unified-memory boxes** (measured verdict in
-  `image_21.py`); keep that an explicit, recorded setting.
+- **Target is unified memory**: DGX Spark (GB10, ~128 GB) primary, Mac Studio
+  (~256–512 GB) perspective. Small-VRAM discrete GPUs are not a design target.
+- **Sequential/CPU offload stays off on unified-memory boxes** (measured
+  verdict in `image_21.py`: same peak, ~6× slower; the pool is shared). Keep
+  that an explicit, recorded setting rather than a silent default.
 - Family switching (Qwen 2.1 ↔ MiniMax H3) forces a full unload/reload; the
   control plane shows this as a distinct, cancellable "loading model" phase.
+- **No clustering**: one box, one resident pipeline. Multi-Spark is a future
+  direction, out of scope for this stage.
 
 ## 6. R&D spikes required
 

@@ -38,8 +38,9 @@ At the same time there are hard-won invariants this plan must *preserve*:
   (`modules/runtime/model_access.py`).
 - **Abliterated-model support**: the Heretic text encoder is a first-class
   feature, not a hack — and it must stay that way.
-- **One resident pipeline on one large GPU**: the GB10/121.6 GiB box
-  (`docs/user_guide.md`).
+- **One resident pipeline on one large unified-memory box**: DGX Spark
+  (GB10, ~128 GB unified) today, Mac Studio (~256–512 GB unified) as the
+  perspective target (`docs/user_guide.md`).
 
 ## Goals (from the request)
 
@@ -73,6 +74,31 @@ At the same time there are hard-won invariants this plan must *preserve*:
   **reproduce or modify** a generation.
 - **`frontend/dist` is committed** so the Python app never requires Node at
   runtime.
+
+## Hardware targets (this is not a small-VRAM app)
+
+The app targets **large unified-memory workstations**, not GPUs with 8 GB
+VRAM:
+
+| Tier | Hardware | Memory | Role |
+|---|---|---|---|
+| Primary | **DGX Spark (GB10)** | ~128 GB unified (~120 GiB usable) | current development + main target |
+| Perspective | **Mac Studio** (Apple Silicon, Metal/MPS) | ~256–512 GB unified | next target; same large-resident-model philosophy |
+| Explicit non-target | small discrete GPUs | 8–24 GB VRAM | not designed for; offload paths are **not** the priority |
+
+Consequences that override older assumptions:
+
+- **Unified memory, not discrete VRAM.** CPU/GPU share one pool, so
+  `enable_model_cpu_offload` / sequential offload does not free device memory
+  (measured: same peak, ~6× slower). It stays **off** by default; the memory
+  planner optimises residency and unloading, not offload.
+- **Big models may stay resident**, but not all at once: Qwen-Image 2.1 and a
+  33B MiniMax H3 family still cannot co-reside in 128 GB, so the runtime
+  unloads one family before loading another.
+- **Apple Silicon is a first-class future path**, which is another reason the
+  engine abstraction stays device-agnostic (`metal`/`mps` is a device kind).
+- **Clustering multiple Sparks is explicitly out of scope for this expansion**
+  (see non-goals); no multi-node scheduling is designed in.
 
 ## Target shape in one picture
 
@@ -132,8 +158,12 @@ migration; the new UI and API are additive until parity is proven.
   large text encoders (e.g. a GGUF Qwen3-VL-32B) and/or prompt/vision
   helpers. `04` keeps this as a time-boxed discovery track; the engine
   boundary exists early so the answer can be acted on cheaply.
-- **A2 — Target hardware.** Single large-memory accelerator (GB10-class,
-  ~120 GiB) primary; small-VRAM offload paths secondary.
+- **A2 — Target hardware.** Large **unified-memory** boxes: DGX Spark
+  (GB10, ~128 GB) primary, Mac Studio (~256–512 GB) perspective; small-VRAM
+  discrete GPUs are not a target (see "Hardware targets" above).
+- **A5 — Clustering is out of scope.** Multi-Spark clustering is acknowledged
+  as a future/complex direction but is not designed or built in this
+  expansion stage.
 - **A3 — MiniMax licence.** H3/H3-Image weights and the abliterated text
   encoder enter only through the `model_access` gate and are never
   redistributed.
