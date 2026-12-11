@@ -37,6 +37,9 @@ the port leaves localhost. Interactive docs at `/docs` (OpenAPI at
 | POST | `/v1/assets` | Bearer | upload/ingest a file (multipart `file`) |
 | GET | `/v1/assets/{id}` | Bearer | asset record (metadata + parameters) |
 | GET | `/v1/assets/{id}/file` | Bearer | download the asset blob |
+| GET | `/v1/assets/{id}/thumb` | Bearer | cached 256px WebP preview (images) |
+| GET | `/v1/assets/export` | Bearer | zip bundle (manifest + blobs) |
+| POST | `/v1/assets/import` | Bearer | restore a bundle (multipart `file`) |
 | GET | `/v1/assets/{id}/parameters` | Bearer | the full generation-parameter record |
 | GET | `/v1/assets/{id}/lineage` | Bearer | ancestors and descendants |
 | POST | `/v1/assets/{id}/reproduce` | Bearer | enqueue an identical generation (records lineage) |

@@ -1,10 +1,12 @@
 # 05 — Asset Library: Scale, Sort, Find
 
 > **Status (M4): implemented.** `modules/assets` (store, index, lineage, gc,
-> CLI), `/v1/assets*` incl. filter/sort/keyset paging and reproduce, and the
-> `AssetsView` frontend. Generated job outputs are ingested automatically.
-> This document remains the normative description; deviations are noted inline
-> below.
+> CLI), `/v1/assets*` incl. filter/sort/keyset paging, FTS5 prompt search
+> (LIKE fallback), 256px WebP thumbnails, export/import zip bundles, retention
+> window in `gc`, and the `AssetsView` frontend (search, sort, paging,
+> lineage, reproduce, modify, **use-in-edit with lineage**). Generated job
+> outputs are ingested automatically. This document remains the normative
+> description; deviations are noted inline below.
 
 ## 1. What "asset" means here
 
