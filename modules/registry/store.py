@@ -34,6 +34,12 @@ def license_permitted(license_key: str) -> bool:
     return bool(info.get("known") and not info.get("requires_review"))
 
 
+def _env_ok(requires_env: Mapping[str, str]) -> bool:
+    """Whether an entry's ``requires_env`` gate is satisfied."""
+    return all(os.environ.get(key) == value
+               for key, value in (requires_env or {}).items())
+
+
 def _read_yaml(path: Path) -> dict:
     if not path.is_file():
         raise RegistryError(f"registry file not found: {path}")
@@ -111,10 +117,12 @@ class Registry:
             chunk = _read_yaml(path)
             for entry in chunk.get("models") or []:
                 model = ModelDescriptor.from_dict(entry)
-                models[model.id] = model
+                if _env_ok(model.requires_env):
+                    models[model.id] = model
             for entry in chunk.get("components") or []:
                 comp = ComponentDescriptor.from_dict(entry)
-                components[comp.id] = comp
+                if _env_ok(comp.requires_env):
+                    components[comp.id] = comp
             sources.append(str(path))
 
         merge(_BUILTIN_PATH)
@@ -200,3 +208,9 @@ def default_registry() -> Registry:
     if _default is None:
         _default = Registry.load()
     return _default
+
+
+def reset_default_registry() -> None:
+    """Drop the cached registry (tests / env changes)."""
+    global _default
+    _default = None

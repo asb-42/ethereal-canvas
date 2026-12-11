@@ -87,6 +87,16 @@ def test_disabled_model_with_unpermitted_licence_is_allowed(monkeypatch):
     assert reg.get_model("org/model").enabled is False
 
 
+def test_requires_env_gates_demo_entries(monkeypatch):
+    monkeypatch.delenv("EC_ENGINE", raising=False)
+    assert "ethereal/ethereal-demo" not in Registry.load().models
+    assert "ethereal/demo-lora-a" not in Registry.load().components
+    monkeypatch.setenv("EC_ENGINE", "stub")
+    reg = Registry.load()
+    assert "ethereal/ethereal-demo" in reg.models
+    assert "ethereal/demo-refiner" in reg.components
+
+
 def test_public_dict_reports_availability(monkeypatch):
     monkeypatch.setattr(store_mod, "license_permitted",
                         lambda key: key == "org/ok")

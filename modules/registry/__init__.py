@@ -12,7 +12,12 @@ from .schema import (
     ModelDescriptor,
     RegistryError,
 )
-from .store import Registry, default_registry, license_permitted
+from .store import (
+    Registry,
+    default_registry,
+    license_permitted,
+    reset_default_registry,
+)
 
 __all__ = [
     "COMPONENT_KINDS",
@@ -22,4 +27,5 @@ __all__ = [
     "Registry",
     "default_registry",
     "license_permitted",
+    "reset_default_registry",
 ]

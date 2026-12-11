@@ -102,6 +102,13 @@ MODEL_LICENSES = {
         "license": None,
         "url": "https://huggingface.co/pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF",
     },
+    # This application's own demo assets (the deterministic stub engine and
+    # placeholder components), used only with EC_ENGINE=stub. Covered by the
+    # repository's own AGPL licence.
+    "ethereal/demo": {
+        "license": "AGPL-3.0-or-later (this application)",
+        "url": "https://github.com/asb-42/ethereal-canvas/blob/main/LICENSE",
+    },
 }
 
 # Set to "1" for headless or CI runs where the operator has already read the

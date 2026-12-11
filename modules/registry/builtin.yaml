@@ -125,6 +125,29 @@ models:
       panels: ["prompt", "size", "sampling"]
     notes: "PLANNED, disabled: high-resolution image generation/editing sibling of H3."
 
+  # ------------------------------------------------------- demo (stub only)
+  # A second family that exists to prove extensibility: adding a model needs a
+  # descriptor, not a new UI. It is served by the deterministic stub engine and
+  # only advertised when EC_ENGINE=stub, so it never appears in production.
+  - id: "ethereal/ethereal-demo"
+    name: "Ethereal Demo (stub engine)"
+    family: "ethereal-demo"
+    tasks: ["text_to_image", "edit"]
+    modalities: ["text", "image"]
+    engine: "stub"
+    weights_layout: "none"
+    license_key: "ethereal/demo"
+    requires_env: {EC_ENGINE: "stub"}
+    parameters_schema:
+      - {key: "seed", type: "int", min: 0}
+      - {key: "num_steps", type: "int", min: 1, max: 100, default: 8}
+      - {key: "width", type: "int", enum: [256, 512, 1024]}
+      - {key: "height", type: "int", enum: [256, 512, 1024]}
+    ui:
+      group: "image"
+      panels: ["prompt", "size", "sampling", "components"]
+    notes: "Demo model on the deterministic stub engine; visible only with EC_ENGINE=stub."
+
 components:
   # ------------------------------------------------- text encoders (supported)
   - id: "pottokao/Qwen-Image-2.1-Text-Encoder-Heretic"
@@ -163,3 +186,41 @@ components:
     format: "gguf"
     enabled: false
     notes: "PLANNED: abliterated Qwen3-VL-32B for H3, quantised (GGUF). Needs a GGUF runtime."
+
+  # ----------------------------------------------------- demo components
+  # Placeholder refiner/VAE/LoRA stack for the composition editor. Visible and
+  # selectable only with EC_ENGINE=stub; the stub engine records them in
+  # provenance but does not apply weights.
+  - id: "ethereal/demo-lora-a"
+    kind: "lora"
+    compatible_families: ["qwen-image-2.1", "ethereal-demo"]
+    license_key: "ethereal/demo"
+    scale_range: [0.0, 1.5]
+    requires_env: {EC_ENGINE: "stub"}
+    source: "demo://lora-a"
+    notes: "Placeholder LoRA (stub mode only)."
+
+  - id: "ethereal/demo-lora-b"
+    kind: "lora"
+    compatible_families: ["qwen-image-2.1", "ethereal-demo"]
+    license_key: "ethereal/demo"
+    scale_range: [0.0, 1.5]
+    requires_env: {EC_ENGINE: "stub"}
+    source: "demo://lora-b"
+    notes: "Placeholder LoRA (stub mode only)."
+
+  - id: "ethereal/demo-vae"
+    kind: "vae"
+    compatible_families: ["qwen-image-2.1", "ethereal-demo"]
+    license_key: "ethereal/demo"
+    requires_env: {EC_ENGINE: "stub"}
+    source: "demo://vae"
+    notes: "Placeholder alternate VAE (stub mode only)."
+
+  - id: "ethereal/demo-refiner"
+    kind: "refiner"
+    compatible_families: ["qwen-image-2.1", "ethereal-demo"]
+    license_key: "ethereal/demo"
+    requires_env: {EC_ENGINE: "stub"}
+    source: "demo://refiner"
+    notes: "Placeholder refiner (stub mode only)."

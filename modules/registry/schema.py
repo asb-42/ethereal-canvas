@@ -68,6 +68,10 @@ class ModelDescriptor:
     memory_profile: Mapping[str, Any] = field(default_factory=dict)
     notes: str = ""
     enabled: bool = True
+    #: Only advertise this entry when these environment variables match, e.g.
+    #: ``{EC_ENGINE: stub}`` for a demo model that must never appear in
+    #: production.
+    requires_env: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ModelDescriptor":
@@ -104,6 +108,8 @@ class ModelDescriptor:
             memory_profile=dict(data.get("memory_profile") or {}),
             notes=str(data.get("notes") or ""),
             enabled=bool(data.get("enabled", True)),
+            requires_env={str(k): str(v)
+                          for k, v in (data.get("requires_env") or {}).items()},
         )
 
     def to_public_dict(self, *, license_known: bool) -> dict:
@@ -138,6 +144,7 @@ class ComponentDescriptor:
     source: str = ""
     notes: str = ""
     enabled: bool = True
+    requires_env: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ComponentDescriptor":
@@ -168,6 +175,8 @@ class ComponentDescriptor:
             source=str(data.get("source") or ""),
             notes=str(data.get("notes") or ""),
             enabled=bool(data.get("enabled", True)),
+            requires_env={str(k): str(v)
+                          for k, v in (data.get("requires_env") or {}).items()},
         )
 
     def supports_family(self, family: str) -> bool:
@@ -180,6 +189,7 @@ class ComponentDescriptor:
             "compatible_families": sorted(self.compatible_families),
             "safety_variant": self.safety_variant,
             "format": self.format,
+            "scale_range": list(self.scale_range) if self.scale_range else None,
             "enabled": self.enabled,
             "available": bool(self.enabled and license_known),
             "notes": self.notes,
