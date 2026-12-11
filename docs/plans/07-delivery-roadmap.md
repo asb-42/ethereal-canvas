@@ -12,7 +12,7 @@ runnable. The current Gradio UI and `BackendAdapter` keep working until M6.
 | M1 Control plane | ✅ queued jobs, SSE, cancel/retry, sugar endpoints |
 | M2 Frontend (image) | ✅ Vue SPA, schema forms, Generate/Edit/Jobs/Models/Video, `dist` committed, FastAPI serves it, Playwright E2E, OpenAPI schema drift check, CI workflow |
 | M3 Video first-class | 🟡 scaffolded: T2V/I2V job path, VideoView, audio, frame export, stub clip; real H3 blocked on S1/S6 (`m3-video-spikes.md`) |
-| M4 Asset library | ⬜ planned |
+| M4 Asset library | ✅ content-addressed sharded store, SQLite index, search/sort/keyset paging, lineage, reproduce/modify, `AssetsView`, CLI |
 | M5 Components & extensibility | ⬜ planned |
 | M6 TensorFold discovery + retire Gradio | ⬜ planned |
 

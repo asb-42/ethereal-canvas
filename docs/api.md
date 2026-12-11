@@ -32,6 +32,16 @@ the port leaves localhost. Interactive docs at `/docs` (OpenAPI at
 | POST | `/v1/jobs/{id}/cancel` | Bearer | cancel (queued: immediate; running: best-effort) |
 | POST | `/v1/jobs/{id}/retry` | Bearer | re-enqueue the same spec as a new job |
 | GET | `/v1/files/{name}` | Bearer | download a generated file (image, video or audio; type from suffix) |
+| GET | `/v1/assets` | Bearer | list/filter/sort assets (`q`, `kind`, `model_id`, `tag`, `seed`, `sort`, `limit`, `cursor`) |
+| GET | `/v1/assets/stats` | Bearer | library statistics (count, bytes, kinds) |
+| POST | `/v1/assets` | Bearer | upload/ingest a file (multipart `file`) |
+| GET | `/v1/assets/{id}` | Bearer | asset record (metadata + parameters) |
+| GET | `/v1/assets/{id}/file` | Bearer | download the asset blob |
+| GET | `/v1/assets/{id}/parameters` | Bearer | the full generation-parameter record |
+| GET | `/v1/assets/{id}/lineage` | Bearer | ancestors and descendants |
+| POST | `/v1/assets/{id}/reproduce` | Bearer | enqueue an identical generation (records lineage) |
+| PATCH | `/v1/assets/{id}` | Bearer | add/remove tags, pin |
+| DELETE | `/v1/assets/{id}` | Bearer | soft delete (`?hard=true` to remove the blob) |
 
 \* SSE cannot send an `Authorization` header from a browser `EventSource`, so
 `/v1/jobs/{id}/events` also accepts `?token=<token>`.
@@ -74,6 +84,29 @@ The `done` event's `result.files` lists `{filename, kind, mime}` for the video
 and any generated audio; fetch each via `/v1/files/{filename}`. Without an H3
 runtime a video job fails loudly with an actionable message; `EC_ENGINE=stub`
 produces a deterministic test clip (and silent audio) for UI/E2E work.
+
+### Assets (library)
+
+Every generated file is ingested into the content-addressed asset library
+(`runtime/assets`, sharded by hash). The list endpoint searches generation
+parameters, not just tags.
+
+```bash
+# find by prompt text, newest first
+curl -H "Authorization: Bearer $T" "$B/v1/assets?q=lighthouse&sort=created_at:desc"
+
+# full parameters of an asset, then reproduce it (records lineage)
+curl -H "Authorization: Bearer $T" "$B/v1/assets/$ID/parameters"
+curl -H "Authorization: Bearer $T" -X POST "$B/v1/assets/$ID/reproduce"
+
+# tag and pin
+curl -H "Authorization: Bearer $T" -X PATCH "$B/v1/assets/$ID" \
+  -H 'Content-Type: application/json' -d '{"add_tags":["fog"],"pinned":true}'
+```
+
+`GET /v1/assets/{id}/lineage` returns the ancestor/descendant levels, so a
+generate → edit → refine chain is reconstructable. Files + sidecars are the
+source of truth; rebuild the index with `python -m modules.assets.cli rebuild`.
 
 ## Examples
 

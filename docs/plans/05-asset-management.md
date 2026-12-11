@@ -1,5 +1,11 @@
 # 05 — Asset Library: Scale, Sort, Find
 
+> **Status (M4): implemented.** `modules/assets` (store, index, lineage, gc,
+> CLI), `/v1/assets*` incl. filter/sort/keyset paging and reproduce, and the
+> `AssetsView` frontend. Generated job outputs are ingested automatically.
+> This document remains the normative description; deviations are noted inline
+> below.
+
 ## 1. What "asset" means here
 
 An asset is any file the platform produces or ingests: generated images,
