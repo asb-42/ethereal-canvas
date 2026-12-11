@@ -68,6 +68,7 @@ export interface ComponentDescriptor {
   format: string
   enabled: boolean
   available: boolean
+  scale_range: [number, number] | null
   notes: string
 }
 
@@ -75,6 +76,13 @@ export interface Registry {
   models: ModelDescriptor[]
   components: ComponentDescriptor[]
   sources: string[]
+}
+
+export interface AppliedComponent {
+  id: string
+  weight?: number | null
+  order: number
+  enabled?: boolean
 }
 
 export interface Asset {

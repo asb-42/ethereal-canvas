@@ -32,6 +32,17 @@ test('models view shows the registry', async ({ page }) => {
   await expect(page.getByText('Qwen-Image 2.1').first()).toBeVisible()
 })
 
+test('generate view offers the component stack', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Components (LoRA / VAE / refiner)')).toBeVisible()
+})
+
+test('components view lists registry components', async ({ page }) => {
+  await page.goto('/#/components')
+  await expect(page.getByTestId('components-table')).toBeVisible()
+  await expect(page.getByText('demo-lora-a').first()).toBeVisible()
+})
+
 test('assets view lists a generated asset', async ({ page }) => {
   await page.goto('/')
   await page.locator('textarea').first().fill('asset shelf test')

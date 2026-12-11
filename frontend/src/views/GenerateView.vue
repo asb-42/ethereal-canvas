@@ -5,10 +5,12 @@ import Card from 'primevue/card'
 import Textarea from 'primevue/textarea'
 import Message from 'primevue/message'
 import DynamicParameterForm from '../components/DynamicParameterForm.vue'
+import ComponentStackEditor from '../components/ComponentStackEditor.vue'
 import ModelPicker from '../components/ModelPicker.vue'
 import TextEncoderPicker from '../components/TextEncoderPicker.vue'
 import ProgressPanel from '../components/ProgressPanel.vue'
 import { api } from '../api/client'
+import type { AppliedComponent } from '../api/types'
 import { useModelsStore } from '../stores/models'
 import { useJobsStore } from '../stores/jobs'
 import { useAssetsStore } from '../stores/assets'
@@ -22,6 +24,7 @@ const stream = useJobStream()
 
 // Parameters carried over from the asset library ("Modify in Generate").
 const pending = ref<Record<string, unknown> | null>(null)
+const applied = ref<AppliedComponent[]>([])
 
 const modelId = ref('')
 const prompt = ref('')
@@ -33,6 +36,17 @@ const error = ref('')
 const model = computed(() => models.byId(modelId.value))
 const schema = computed(() => model.value?.parameters_schema ?? [])
 const busy = computed(() => stream.status.value === 'queued' || stream.status.value === 'running')
+
+// Components belong to a family, so they reset when the model changes —
+// except when a carried composition sets the model deliberately.
+let skipModelReset = false
+watch(modelId, () => {
+  if (skipModelReset) {
+    skipModelReset = false
+    return
+  }
+  applied.value = []
+})
 
 function applyPending(fields: typeof schema.value): void {
   const base = defaultParameters(fields)
@@ -58,8 +72,15 @@ onMounted(async () => {
     delete rest.prompt
     delete rest.engine
     delete rest.model_id
+    if (Array.isArray(carried.components)) {
+      applied.value = carried.components as AppliedComponent[]
+    }
+    delete rest.components
     pending.value = rest
-    if (typeof carried.model_id === 'string') modelId.value = carried.model_id
+    if (typeof carried.model_id === 'string') {
+      skipModelReset = true
+      modelId.value = carried.model_id
+    }
   }
   if (!models.loaded) await models.load()
   if (!modelId.value && models.usable.length) modelId.value = models.usable[0].id
@@ -71,11 +92,14 @@ async function submit(): Promise<void> {
   error.value = ''
   imageUrl.value = ''
   const task = firstTask(model.value.tasks, ['text_to_image', 'compose', 'edit'])
-  const body = buildBody(parameters.value, {
+  const extras: Record<string, unknown> = {
     task,
     prompt: prompt.value,
     text_encoder: encoder.value,
-  })
+    model: model.value.id,
+  }
+  if (applied.value.length) extras.components = applied.value
+  const body = buildBody(parameters.value, extras)
   try {
     const job = await jobs.submit(body)
     stream.connect(job.id, {
@@ -128,6 +152,8 @@ async function submit(): Promise<void> {
         </div>
 
         <DynamicParameterForm v-model="parameters" :schema="schema" :disabled="busy" />
+
+        <ComponentStackEditor v-if="model" v-model="applied" :family="model.family" />
 
         <div class="row" style="margin-top: 1rem">
           <Button
