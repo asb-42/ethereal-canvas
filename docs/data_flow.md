@@ -1,5 +1,10 @@
 # Ethereal Canvas — Data & Control Flow Specification
 
+> **Status: partially superseded.** The flow now runs through the queued job
+> API and the asset library. The error-propagation rules (§4) and the
+> determinism/seed invariants (§3.4) still apply; see `docs/architecture.md`
+> for the current flow.
+
 ## 1. Scope
 
 This document defines how data and control flow through Ethereal Canvas

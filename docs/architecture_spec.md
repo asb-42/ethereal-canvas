@@ -1,5 +1,10 @@
 # Ethereal Canvas — Formal Architecture Specification
 
+> **Status: partially superseded.** Written before the Vue UI, the FastAPI
+> control plane, the queued job runner and the asset library. See
+> `docs/architecture.md` and `docs/plans/` for the current system; the layered
+> principles and determinism/audit invariants below still apply.
+
 ## 1. Purpose
 
 Ethereal Canvas is a modular, network-accessible image generation and

@@ -1,5 +1,10 @@
 # Ethereal Canvas — Operational & Deployment Specification
 
+> **Status: partially superseded.** Pinokio and the Gradio UI have been
+> replaced (the launcher now serves the Vue UI + FastAPI API on one port).
+> Configuration/failure/rollback principles still apply; see
+> `docs/user_guide.md` for current operation.
+
 ## 1. Purpose
 
 This document defines the operational lifecycle of Ethereal Canvas.

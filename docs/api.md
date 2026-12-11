@@ -1,7 +1,7 @@
 # API Guide (programmatic access for AI/agentic users)
 
-Same pipeline as the Gradio UI, headless. Default port **7861**
-(UI stays on 7860).
+Same backend as the Vue UI, headless. Default port **7861** (the main app —
+Vue UI and API — runs on 7860; both serve the same routes).
 
 Agent skill: `docs/skills/ethereal-canvas-api/SKILL.md` (trigger wording
 for illustrations, diagrams, edits + copy-paste curl/python).

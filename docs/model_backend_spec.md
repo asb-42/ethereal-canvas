@@ -1,5 +1,10 @@
 # Ethereal Canvas — Model Backend & Abstraction Specification
 
+> **Status: normative for backend contracts.** The interface rules (§5–§7:
+> determinism, no filesystem/logging/threads in backends) still hold. The
+> engine abstraction in `docs/plans/04-engine-and-hardware.md` layers on top of
+> them; the class list in §8 is historical.
+
 ## 1. Purpose
 
 This document defines the formal contract between Ethereal Canvas

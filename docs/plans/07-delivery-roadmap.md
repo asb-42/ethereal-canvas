@@ -14,7 +14,7 @@ runnable. The current Gradio UI and `BackendAdapter` keep working until M6.
 | M3 Video first-class | 🟡 scaffolded: T2V/I2V job path, VideoView, audio, frame export, stub clip; real H3 blocked on S1/S6 (`m3-video-spikes.md`) |
 | M4 Asset library | ✅ content-addressed sharded store, SQLite index, FTS5 prompt search (LIKE fallback), thumbnails, search/sort/keyset paging, lineage, reproduce/modify, use-in-edit, export/import zip, retention GC, `AssetsView`, CLI |
 | M5 Components & extensibility | ✅ `ComponentStackEditor` + `ComponentsView`; components validated and recorded in provenance; `apply_components` (LoRA/VAE) with tests; second family proven via a descriptor (`requires_env`-gated demo) |
-| M6 TensorFold discovery + retire Gradio | ⬜ planned |
+| M6 Retire Gradio / consolidate | ✅ Gradio removed; the launcher serves the Vue UI + API on one port; docs consolidated (`architecture.md`, `user_guide.md`, `developer_guide.md`, `docs/README.md`). **TensorFold discovery deferred** (R&D — see `04-engine-and-hardware.md`). |
 
 ## 1. Workstreams
 

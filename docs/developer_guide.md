@@ -1,110 +1,94 @@
 # Developer Guide
 
-## Architecture Principles
+## Principles
 
-Ethereal Canvas follows Unix philosophy:
-- Small, focused modules
-- Single responsibility principle
-- Explicit interfaces
-- Composable components
+Small, focused modules with explicit interfaces; determinism and auditability
+first; no hidden global state. See `docs/architecture.md` for the layered
+picture and `docs/plans/` for the design decisions behind it.
 
-## How to Add a New Backend
+## Module map
 
-1. **Implement ModelAdapter Interface**
-   - Inherit from `modules/model_adapter/adapter.py:ModelAdapter`
-   - Implement all abstract methods: `load()`, `generate_image()`, `edit_image()`, `inpaint()`, `shutdown()`
+| Module | Notes |
+|---|---|
+| `modules/api/` | FastAPI app (`server.py`), `jobs.py` (queued `JobManager`), `events.py` (SSE bus) |
+| `modules/registry/` | `schema.py` (descriptors), `store.py` (load/validate/merge), `builtin.yaml` |
+| `modules/engine/` | `protocol.py`, `hardware.py`, `__init__.py` (`EngineManager`), `diffusers_engine.py`, `stub.py` |
+| `modules/composition/` | `spec.py` (validate), `pipeline.py` (`apply_components`) |
+| `modules/assets/` | `store.py`, `index.py` (SQLite), `cli.py` |
+| `modules/backends/` | concrete loaders: `image_21.py` (Qwen 2.1), legacy pair, `video.py` |
+| `modules/runtime/` | `paths.py`, `model_access.py` (licence gate), `uploads.py` |
+| `frontend/` | Vue 3 SPA; `dist/` is committed |
 
-2. **Backend Module Structure**
-   ```
-   modules/my_backend/
-   ├── __init__.py
-   ├── loader.py          # Main backend implementation
-   ├── memory.py          # Optional: memory management utilities
-   └── config.py          # Optional: configuration helpers
-   ```
+## Add a model (no code)
 
-3. **Register Backend**
-   - Update `config/model_config.yaml` with backend configuration
-   - Add backend selection logic in job runner if needed
+Add a descriptor to `modules/registry/builtin.yaml`, or better, to a local
+override `config/registry.local.yaml` (start from
+`config/registry.local.example.yaml`). An **enabled** entry must name a licence
+known in `modules/runtime/model_access.py`. The UI renders the model's form
+from `parameters_schema`; no new screen is needed. Adding a genuinely new
+architecture also needs an engine loader (below).
 
-## How to Add a New UI Feature
+## Add an engine
 
-1. **Gradio Interface**
-   - Edit `modules/ui_gradio/interface.py`
-   - Add components in the appropriate layout
-   - Wire up event handlers
+Implement `modules/engine/protocol.py:EngineProtocol` (`available`, `load`,
+`unload`, `run`, `describe`, plus `key`, `capabilities`, `auto_selectable`) and
+register it in `modules/engine/__init__.py:default_manager`. Set
+`auto_selectable = False` for engines that must only be chosen explicitly
+(like the deterministic stub).
 
-2. **Backend Integration**
-   - Add corresponding methods to job runner
-   - Update logging to capture new operations
+## Add a component (LoRA / VAE / refiner)
 
-## Debugging Tips
+Add a registry entry (`kind`, `compatible_families`, `license_key`,
+`scale_range`). It appears in the component stack editor for those families.
+Application is in `modules/composition/pipeline.py:apply_components`; refiner
+chaining is not implemented yet and raises a clear `CompositionError`.
 
-### Common Issues
+## Contracts
 
-**CUDA Out of Memory**
-```bash
-# Clear GPU memory
-python -c "import torch; torch.cuda.empty_cache()"
-```
-
-**Import Errors**
-```bash
-# Check environment
-source .venv/bin/activate
-pip list | grep torch
-```
-
-**Port Conflicts**
-```bash
-# Find what's using the port
-lsof -i:7860
-```
-
-### Logging
-
-All operations are logged in `logs/runlog.md` with:
-- Timestamp
-- Task details
-- System fingerprint
-- Git commit tracking
-
-Use structured logging in `modules/logging/logger.py`
-
-## Dependency Management
-
-All Python dependencies are declared in `requirements.txt`.
-
-Rules:
-- No Python package may be installed ad-hoc in scripts
-- Version pinning should be added only when required
-- CUDA-specific handling is performed in `install.sh`, not in requirements.txt
-
-This ensures reproducible and auditable environments.
-
-## Known Limitations
-
-1. **Inpainting**: Interface defined but not implemented
-2. **Model Loading**: Only Qwen-Image-2512 supported currently
-3. **Batch Generation**: Single image generation per request
-4. **Memory Usage**: Large models require significant GPU memory
+- **Backends** return payloads/bytes; the runtime persists them. No backend
+  writes files or logs directly (`docs/model_backend_spec.md` §7 still holds).
+- **Jobs**: `JobManager.submit(spec, task=...)`; one job runs at a time;
+  progress is published via `EventBus` and stored in `job.events`.
+- **Assets**: `AssetStore.ingest_bytes(...)`; files + sidecars are the source
+  of truth, the SQLite index is rebuildable.
 
 ## Testing
 
-Run tests with:
 ```bash
-python -m pytest tests/
+pip install -r requirements-dev.txt      # fastapi, uvicorn, httpx2, pillow, ...
+python -m pytest tests/ -q               # GPU-free: API, assets, engine, composition
+./scripts/frontend.sh test               # vitest
+./scripts/frontend.sh typecheck          # vue-tsc
+./scripts/frontend.sh build              # rebuild frontend/dist (commit it)
+cd frontend && EC_PYTHON=... npm run e2e # Playwright against EC_ENGINE=stub
 ```
 
-Focus areas:
-- Reproducibility (same seed = same output)
-- Error handling (invalid inputs, missing files)
-- Integration (UI → backend → output)
+Tests that need a GPU/weights are gated (`EC_RUN_BACKEND_TESTS=1`) or skip when
+`torch`/`diffusers` are absent. CI (`.github/workflows/ci.yml`) runs the Python
+suite, the frontend typecheck/unit/build with a committed-`dist` drift check,
+an OpenAPI schema drift check, and the E2E suite.
 
-## Contributing
+## Frontend build & serve
 
-1. Follow existing code patterns
-2. Add comprehensive logging
-3. Update documentation
-4. Include tests for new features
-5. Commit messages must be English and descriptive
+`frontend/dist` is committed so the Python runtime needs no Node. FastAPI
+mounts it at `/` when present. After changing the frontend, run
+`./scripts/frontend.sh build` and commit the result: CI fails on drift, and
+`npm run gen:api` regenerates `src/api/schema.gen.ts` from `/openapi.json`.
+
+## Conventions
+
+- All code, docs and commit messages are English; commits are small and atomic
+  (`docs/OPENCODE_RULES.md`).
+- No generated binaries are committed **except** `frontend/dist`, which is a
+  deliberate exception (documented in `docs/OPENCODE_RULES.md`).
+
+## Known limitations
+
+- `apply_components` (LoRA/VAE) is implemented and unit-tested against a fake
+  pipeline but not yet wired into the live `DiffusersEngine` (needs weights);
+  refiner chaining is unimplemented.
+- Video (MiniMax H3) has a real scaffold and a deterministic stub; the H3
+  runtime and the abliterated Qwen3-VL-32B encoder are pending (see
+  `docs/plans/m3-video-spikes.md`).
+- TensorFold is an R&D discovery track, not implemented
+  (`docs/plans/04-engine-and-hardware.md`).

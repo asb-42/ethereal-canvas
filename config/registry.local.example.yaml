@@ -1,0 +1,40 @@
+# Example local registry override.
+#
+# Copy this file to `config/registry.local.yaml` (gitignored) to add models or
+# components on your machine without touching the shipped `builtin.yaml`.
+# Entries are merged by id; later files override earlier ones.
+#
+# Rules (enforced by modules/registry/store.py):
+#   * tasks/modalities must be in the shared vocabularies
+#     (modules/engine/protocol.py).
+#   * an `enabled: true` entry must name a licence that is known in
+#     modules/runtime/model_access.py and not review-required. Add the licence
+#     there first, or mark the entry `enabled: false` while you evaluate it.
+#   * `requires_env` hides an entry unless the given environment variables
+#     match (used for test/demo entries).
+
+models:
+  # - id: "stabilityai/stable-diffusion-xl-base-1.0"
+  #   name: "SDXL Base 1.0"
+  #   family: "sdxl"
+  #   tasks: ["text_to_image", "edit"]
+  #   modalities: ["text", "image"]
+  #   engine: "diffusers"
+  #   weights_layout: "diffusers"
+  #   license_key: "stabilityai/stable-diffusion-xl-base-1.0"
+  #   parameters_schema:
+  #     - {key: "seed", type: "int", min: 0}
+  #     - {key: "num_steps", type: "int", min: 1, max: 100, default: 30}
+  #     - {key: "width", type: "int", enum: [512, 768, 1024]}
+  #     - {key: "height", type: "int", enum: [512, 768, 1024]}
+  #   ui: {group: "image", panels: ["prompt", "size", "sampling", "components"]}
+  #   notes: "Local family; requires its own licence entry."
+
+components:
+  # - id: "myorg/my-style-lora"
+  #   kind: "lora"
+  #   compatible_families: ["sdxl"]
+  #   license_key: "myorg/my-style-lora"
+  #   scale_range: [0.0, 1.5]
+  #   source: "myorg/my-style-lora"   # what the pipeline loads
+  #   notes: "Local LoRA."

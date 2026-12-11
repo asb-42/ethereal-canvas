@@ -1,5 +1,10 @@
 # Ethereal Canvas — Design Rationale & Non-Goals
 
+> **Status: partially superseded.** Some choices were revisited in
+> `docs/plans/` (Gradio → Vue 3 + PrimeVue; a queued job list; diffusers as a
+> first-class stack; an asset library). The determinism, Unix-philosophy and
+> "explicit over implicit" principles below still guide the project.
+
 ## 1. Purpose
 
 This document records the design intent behind Ethereal Canvas.
