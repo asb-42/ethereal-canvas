@@ -1,0 +1,12 @@
+# Minimal dependencies to run the test suite and the API without the heavy
+# ML stack (no torch/diffusers). Used by CI and for API/E2E work.
+#
+# The full application environment is requirements.txt / requirements_qi21.txt.
+fastapi
+uvicorn[standard]
+python-multipart
+httpx2
+pyyaml
+pillow
+numpy
+pytest
