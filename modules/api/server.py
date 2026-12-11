@@ -185,16 +185,54 @@ def _run_video_job(job: Any, spec: dict, progress: Any) -> dict:
     }
 
 
+def _run_stub_image_job(job: Any, spec: dict, progress: Any) -> dict:
+    """Deterministic image output for E2E/tests (EC_ENGINE=stub only)."""
+    import uuid
+
+    from modules.engine.protocol import LoadedModel, RunRequest
+    from modules.engine.stub import StubEngine
+    from modules.runtime.paths import OUTPUTS_DIR
+
+    engine = StubEngine()
+    request = RunRequest(
+        task=job.task,
+        prompt=str(spec.get("prompt") or ""),
+        seed=spec.get("seed"),
+        parameters={k: v for k, v in spec.items()
+                    if k not in ("prompt", "text_encoder", "prompt_rewrite")},
+    )
+    result = engine.run(
+        LoadedModel(engine="stub", model_id="stub"), request, progress=progress)
+    payload = result.assets[0]
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    ext = _EXT_BY_MIME.get(payload.mime, "bin")
+    path = OUTPUTS_DIR / f"stub_{uuid.uuid4().hex[:8]}.{ext}"
+    path.write_bytes(payload.data)
+    return {
+        "path": str(path),
+        "filename": path.name,
+        "files": [{"filename": path.name, "kind": payload.kind,
+                   "mime": payload.mime}],
+        "metadata": result.provenance,
+    }
+
+
 def _job_runner(job: Any, progress: Any) -> dict:
     """Blocking work for one job; runs in a worker thread.
 
     Image tasks wrap the same :class:`BackendAdapter` the synchronous endpoints
     used, so the queue changes *when* work runs, not *what* runs. Video tasks
-    dispatch to the video backend (T2V/I2V).
+    dispatch to the video backend (T2V/I2V). ``EC_ENGINE=stub`` selects
+    deterministic output for tests/E2E and is never a production default.
     """
     from modules.backends.video import VIDEO_TASKS
 
     spec = job.spec
+    if os.environ.get("EC_ENGINE", "").strip().lower() == "stub":
+        if job.task in VIDEO_TASKS:
+            return _run_video_job(job, spec, progress)
+        return _run_stub_image_job(job, spec, progress)
+
     if job.task in VIDEO_TASKS:
         return _run_video_job(job, spec, progress)
 
