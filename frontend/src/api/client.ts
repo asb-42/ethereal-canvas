@@ -55,6 +55,26 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  // Jobs that need a reference image (I2V, edit, compose): multipart with a
+  // JSON `spec` field and an optional `file`.
+  async submitJobUpload(form: FormData): Promise<{ job: Job }> {
+    const res = await fetch('/v1/jobs/upload', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: form,
+    })
+    if (!res.ok) {
+      let detail = res.statusText
+      try {
+        detail = (await res.json()).detail ?? detail
+      } catch {
+        /* not JSON */
+      }
+      throw new Error(`${res.status}: ${detail}`)
+    }
+    return (await res.json()) as { job: Job }
+  },
+
   listJobs: (status?: string) =>
     request<{ jobs: Job[] }>(`/v1/jobs${status ? `?status=${status}` : ''}`),
 

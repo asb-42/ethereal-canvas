@@ -6,6 +6,7 @@ import JobsView from '../views/JobsView.vue'
 import ModelsView from '../views/ModelsView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
 import SettingsView from '../views/SettingsView.vue'
+import VideoView from '../views/VideoView.vue'
 
 // Hash history: the SPA is served as static files by FastAPI, so no server
 // route rewriting is required (docs/plans/02-frontend-migration.md §6).
@@ -28,12 +29,7 @@ export default createRouter({
       component: PlaceholderView,
       props: { title: 'Components', milestone: 'M5', detail: 'Refiner / VAE / LoRA stack editor.' },
     },
-    {
-      path: '/video',
-      name: 'video',
-      component: PlaceholderView,
-      props: { title: 'Video', milestone: 'M3', detail: 'T2V and I2V, equal priority to image generation.' },
-    },
+    { path: '/video', name: 'video', component: VideoView },
     { path: '/settings', name: 'settings', component: SettingsView },
   ],
 })
