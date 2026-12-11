@@ -1,0 +1,573 @@
+"""Programmatic HTTP API for Ethereal Canvas (AI/agentic users).
+
+Wraps the same :class:`BackendAdapter` the Gradio UI uses, so
+text-to-image generation and image editing are available headless::
+
+    EC_API_TOKEN=secret EC_PYTHON=.venv-qi21/bin/python ./scripts/run_api.sh
+    curl -H "Authorization: Bearer secret" http://127.0.0.1:7861/health
+    curl -H "Authorization: Bearer secret" -X POST http://127.0.0.1:7861/v1/generate \\
+      -H 'Content-Type: application/json' \\
+      -d '{"prompt": "flat vector illustration of a greenhouse, diagram style"}'
+
+Auth: Bearer token from ``EC_API_TOKEN``. When the variable is unset or
+empty the API is open (logged as a warning); set it whenever the port is
+reachable beyond localhost.
+
+Concurrency: generations hold a single async lock, mirroring the UI's
+single-flight guard (one resident pipeline, ~95-119 GiB peak). Concurrent
+callers queue instead of OOMing the box.
+
+Responses return JSON with a ``download_url`` (``GET /v1/files/{name}``).
+Pass ``?inline=true`` to also embed ``image_base64``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from contextlib import asynccontextmanager
+
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+
+from modules.api.jobs import (
+    CANCELLED,
+    DONE,
+    FAILED,
+    QUEUED,
+    RUNNING,
+    TERMINAL,
+    JobManager,
+    JobNotFound,
+    QueueFull,
+)
+
+log = logging.getLogger("ethereal_canvas.api")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# ---------------------------------------------------------------- config
+
+API_HOST = os.environ.get("EC_API_HOST", "127.0.0.1")
+API_PORT = int(os.environ.get("EC_API_PORT", "7861"))
+
+
+def expected_token() -> str:
+    """Bearer token the API requires (empty = open, warn at startup)."""
+    return os.environ.get("EC_API_TOKEN", "")
+
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def require_token(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+) -> None:
+    expected = expected_token()
+    if not expected:
+        return
+    got = creds.credentials if creds else ""
+    if not got or got != expected:
+        raise HTTPException(
+            status_code=401,
+            detail="missing or invalid bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+# ---------------------------------------------------------------- backend
+
+_adapter: Any = None
+_manager: Optional["JobManager"] = None
+_open_warned = False
+
+
+def get_adapter() -> Any:
+    """Lazily build the shared BackendAdapter (same config as the UI)."""
+    global _adapter
+    if _adapter is None:
+        from modules.backends.adapter import BackendAdapter
+        from modules.runtime.paths import load_model_config
+
+        _adapter = BackendAdapter(load_model_config())
+        _adapter.load()  # lazy: real weights load on first use
+    return _adapter
+
+
+def reset_adapter_for_tests() -> None:
+    """Drop the cached adapter (tests only)."""
+    global _adapter
+    _adapter = None
+
+
+# ---------------------------------------------------------------- job queue
+
+#: Spec keys forwarded verbatim to the adapter, when present.
+_FORWARD_KEYS = (
+    "text_encoder", "width", "height", "negative_prompt", "num_steps",
+    "seed", "output_resolution", "prompt_rewrite",
+)
+
+
+def _job_runner(job: Any, progress: Any) -> dict:
+    """Blocking work for one job; runs in a worker thread.
+
+    Wraps the same :class:`BackendAdapter` the synchronous endpoints used, so
+    the queue changes *when* work runs, not *what* runs.
+    """
+    adapter = get_adapter()
+    spec = job.spec
+    kwargs: dict[str, Any] = {"progress_cb": progress}
+    for key in _FORWARD_KEYS:
+        if spec.get(key) is not None:
+            kwargs[key] = spec[key]
+    if job.task in ("edit", "compose"):
+        out = adapter.edit(spec["prompt"], spec["input_path"], **kwargs)
+    elif job.task == "inpaint":
+        out = adapter.inpaint(spec["image"], spec["mask"], spec["prompt"])
+    else:
+        out = adapter.generate(spec["prompt"], **kwargs)
+    return {"path": str(out), "filename": Path(str(out)).name}
+
+
+async def _ensure_manager() -> JobManager:
+    """Return the running job manager, starting it if necessary."""
+    global _manager
+    if _manager is None:
+        _manager = JobManager(_job_runner)
+    await _manager.start()
+    return _manager
+
+
+async def _wait_job(manager: JobManager, job: Any, timeout: float = 3600.0) -> Any:
+    """Await a submitted job and turn a failure into an HTTP error."""
+    try:
+        await manager.wait(job.id, timeout=timeout)
+    except asyncio.TimeoutError:
+        manager.cancel(job.id)
+        raise HTTPException(status_code=504, detail="job timed out")
+    if job.status != DONE:
+        raise HTTPException(status_code=500, detail=job.error or job.status)
+    return job
+
+
+# ---------------------------------------------------------------- schemas
+
+
+class GenerateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    seed: Optional[int] = Field(default=None, ge=0)
+    width: Optional[int] = Field(default=None, ge=256, le=2048)
+    height: Optional[int] = Field(default=None, ge=256, le=2048)
+    text_encoder: str = Field(default="stock", pattern="^(stock|heretic)$")
+    prompt_rewrite: bool = False
+    negative_prompt: Optional[str] = Field(default=None, max_length=2000)
+    num_steps: Optional[int] = Field(default=None, ge=1, le=100)
+
+    def model_post_init(self, _ctx: Any) -> None:
+        if (self.width is None) != (self.height is None):
+            raise ValueError("width and height must be given together or not at all")
+        for dim in (self.width, self.height):
+            if dim is not None and dim % 32 != 0:
+                raise ValueError(f"dimension {dim} must be divisible by 32")
+
+
+class JobRequest(BaseModel):
+    """Body for ``POST /v1/jobs`` (the queued, non-blocking path)."""
+
+    task: str = Field(default="text_to_image")
+    prompt: str = Field(min_length=1, max_length=4000)
+    negative_prompt: Optional[str] = Field(default=None, max_length=2000)
+    seed: Optional[int] = Field(default=None, ge=0)
+    width: Optional[int] = Field(default=None, ge=256, le=2048)
+    height: Optional[int] = Field(default=None, ge=256, le=2048)
+    text_encoder: str = Field(default="stock", pattern="^(stock|heretic)$")
+    prompt_rewrite: bool = False
+    num_steps: Optional[int] = Field(default=None, ge=1, le=100)
+    output_resolution: Optional[int] = None
+    priority: int = 0
+
+    def model_post_init(self, _ctx: Any) -> None:
+        if (self.width is None) != (self.height is None):
+            raise ValueError("width and height must be given together or not at all")
+        for dim in (self.width, self.height):
+            if dim is not None and dim % 32 != 0:
+                raise ValueError(f"dimension {dim} must be divisible by 32")
+
+
+class ImageResult(BaseModel):
+    status: str = "success"
+    filename: str
+    download_url: str
+    prompt: str
+    seed: Optional[int] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    model: Optional[str] = None
+    elapsed_s: float
+    image_base64: Optional[str] = None
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _file_payload(
+    image_path: str,
+    *,
+    prompt: str,
+    seed: Optional[int],
+    width: Optional[int],
+    height: Optional[int],
+    model: Optional[str],
+    elapsed_s: float,
+    inline: bool,
+) -> ImageResult:
+    path = Path(image_path)
+    if not path.is_file():
+        raise HTTPException(status_code=500, detail=f"backend returned missing file: {image_path}")
+    b64: Optional[str] = None
+    if inline:
+        b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+    return ImageResult(
+        filename=path.name,
+        download_url=f"/v1/files/{path.name}",
+        prompt=prompt,
+        seed=seed,
+        width=width,
+        height=height,
+        model=model,
+        elapsed_s=round(elapsed_s, 2),
+        image_base64=b64,
+    )
+
+
+def _outputs_dir() -> Path:
+    from modules.runtime.paths import OUTPUTS_DIR
+
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    return OUTPUTS_DIR
+
+
+def _sse(event: str, data: Any) -> str:
+    """Format one Server-Sent Event frame."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _check_events_token(request: Request, token: Optional[str]) -> None:
+    """Auth for SSE, which cannot send an Authorization header.
+
+    Accepts the usual Bearer header or a ``?token=`` query parameter so a
+    browser ``EventSource`` can authenticate when a token is configured.
+    """
+    expected = expected_token()
+    if not expected:
+        return
+    supplied = token
+    if not supplied:
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:]
+    if supplied != expected:
+        raise HTTPException(
+            status_code=401, detail="missing or invalid bearer token",
+            headers={"WWW-Authenticate": "Bearer"})
+
+
+# ---------------------------------------------------------------- app
+
+
+def create_app() -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        global _open_warned
+        if not expected_token() and not _open_warned:
+            log.warning("EC_API_TOKEN is unset: API auth is disabled")
+            _open_warned = True
+        await _ensure_manager()
+        try:
+            yield
+        finally:
+            if _manager is not None:
+                await _manager.stop()
+
+    app = FastAPI(title="Ethereal Canvas API", version="1.0.0", lifespan=lifespan)
+
+    # The Vue dev server runs on another origin; allow it. No credentials are
+    # used (auth is a Bearer token), so a permissive origin is safe here.
+    cors_origins = os.environ.get("EC_CORS_ORIGINS")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=([o.strip() for o in cors_origins.split(",") if o.strip()]
+                       if cors_origins else ["*"]),
+        allow_methods=["*"],
+        allow_headers=["*"],
+        allow_credentials=False,
+    )
+
+    @app.get("/health")
+    async def health(_: None = Depends(require_token)) -> dict:
+        try:
+            info = get_adapter().get_model_info()
+        except Exception as exc:  # config unreadable etc. -> still answer
+            return {"status": "degraded", "error": str(exc)}
+        return {"status": "ok", "models": info}
+
+    @app.get("/v1/models")
+    async def models(_: None = Depends(require_token)) -> dict:
+        # The registry is the source of truth for what can be run; the loaded
+        # adapter info is kept at the top level for backward compatibility
+        # (docs/api.md and the agent skill read t2i_model/edit_model).
+        try:
+            from modules.registry import default_registry
+            registry = default_registry().to_public_dict()
+        except Exception as exc:  # a broken registry must not hide the models
+            registry = {"error": str(exc)}
+        try:
+            loaded = get_adapter().get_model_info()
+        except Exception:
+            loaded = {}
+        payload = dict(loaded) if isinstance(loaded, dict) else {}
+        payload["loaded"] = loaded
+        payload["registry"] = registry
+        return payload
+
+    # --------------------------------------------------------------- jobs
+    @app.post("/v1/jobs", status_code=202)
+    async def submit_job(req: JobRequest,
+                         _: None = Depends(require_token)) -> dict:
+        manager = await _ensure_manager()
+        spec: dict[str, Any] = {
+            "prompt": req.prompt,
+            "text_encoder": req.text_encoder,
+            "prompt_rewrite": req.prompt_rewrite,
+        }
+        if req.width is not None and req.height is not None:
+            spec.update(width=int(req.width), height=int(req.height))
+        if req.negative_prompt:
+            spec["negative_prompt"] = req.negative_prompt
+        if req.num_steps is not None:
+            spec["num_steps"] = int(req.num_steps)
+        if req.seed is not None:
+            spec["seed"] = int(req.seed)
+        if req.output_resolution is not None:
+            spec["output_resolution"] = int(req.output_resolution)
+        try:
+            job = manager.submit(spec, task=req.task, priority=req.priority)
+        except QueueFull as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+        return {"job": job.public()}
+
+    @app.get("/v1/jobs")
+    async def list_jobs(status: Optional[str] = Query(default=None),
+                        _: None = Depends(require_token)) -> dict:
+        manager = await _ensure_manager()
+        if status is not None and status not in (
+                QUEUED, RUNNING, DONE, FAILED, CANCELLED):
+            raise HTTPException(status_code=422, detail="invalid status filter")
+        return {"jobs": [j.public() for j in manager.list_jobs(status=status)]}
+
+    @app.get("/v1/jobs/{job_id}")
+    async def get_job(job_id: str, _: None = Depends(require_token)) -> dict:
+        manager = await _ensure_manager()
+        try:
+            return {"job": manager.get(job_id).public()}
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="job not found")
+
+    @app.post("/v1/jobs/{job_id}/cancel")
+    async def cancel_job(job_id: str, _: None = Depends(require_token)) -> dict:
+        manager = await _ensure_manager()
+        try:
+            job = manager.cancel(job_id)
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="job not found")
+        return {"job": job.public()}
+
+    @app.post("/v1/jobs/{job_id}/retry")
+    async def retry_job(job_id: str, _: None = Depends(require_token)) -> dict:
+        manager = await _ensure_manager()
+        try:
+            job = manager.retry(job_id)
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="job not found")
+        except QueueFull as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+        return {"job": job.public()}
+
+    @app.get("/v1/jobs/{job_id}/events")
+    async def job_events(
+        job_id: str,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> StreamingResponse:
+        _check_events_token(request, token)
+        manager = await _ensure_manager()
+        try:
+            job = manager.get(job_id)
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="job not found")
+
+        if job.status in TERMINAL:
+            async def snapshot():
+                yield _sse("snapshot", {"job": job.public()})
+            return StreamingResponse(snapshot(), media_type="text/event-stream")
+
+        queue = manager.subscribe(job_id)
+
+        async def stream():
+            try:
+                yield _sse("snapshot", {"job": job.public()})
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield _sse(event["type"], event)
+            finally:
+                manager.unsubscribe(job_id, queue)
+
+        return StreamingResponse(
+            stream(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/v1/generate", response_model=ImageResult)
+    async def generate(
+        req: GenerateRequest,
+        inline: bool = Query(default=False),
+        _: None = Depends(require_token),
+    ) -> ImageResult:
+        manager = await _ensure_manager()
+        spec: dict[str, Any] = {
+            "prompt": req.prompt,
+            "text_encoder": req.text_encoder,
+        }
+        if req.width is not None and req.height is not None:
+            spec.update(width=int(req.width), height=int(req.height))
+        if req.prompt_rewrite:
+            spec["prompt_rewrite"] = "on"
+        if req.negative_prompt:
+            spec["negative_prompt"] = req.negative_prompt
+        if req.num_steps is not None:
+            spec["num_steps"] = int(req.num_steps)
+        if req.seed is not None:
+            spec["seed"] = int(req.seed)
+        started = time.monotonic()
+        job = manager.submit(spec, task="text_to_image")
+        await _wait_job(manager, job)
+        elapsed = time.monotonic() - started
+        adapter = get_adapter()
+        return _file_payload(
+            job.result["path"],
+            prompt=req.prompt,
+            seed=req.seed,
+            width=req.width,
+            height=req.height,
+            model=getattr(adapter, "t2i_model", None),
+            elapsed_s=elapsed,
+            inline=inline,
+        )
+
+    @app.post("/v1/edit", response_model=ImageResult)
+    async def edit(
+        image: UploadFile = File(...),
+        prompt: str = Form(...),
+        seed: Optional[int] = Form(default=None),
+        text_encoder: str = Form(default="stock"),
+        output_resolution: Optional[int] = Form(default=None),
+        negative_prompt: Optional[str] = Form(default=None),
+        num_steps: Optional[int] = Form(default=None),
+        inline: bool = Query(default=False),
+        _: None = Depends(require_token),
+    ) -> ImageResult:
+        if not prompt or not prompt.strip():
+            raise HTTPException(status_code=422, detail="prompt must not be empty")
+        if text_encoder not in ("stock", "heretic"):
+            raise HTTPException(status_code=422, detail="text_encoder must be stock|heretic")
+        if output_resolution is not None and output_resolution not in (1024, 2048):
+            raise HTTPException(status_code=422, detail="output_resolution must be 1024|2048")
+        if seed is not None and seed < 0:
+            raise HTTPException(status_code=422, detail="seed must be >= 0")
+
+        from modules.runtime.paths import tmp_path
+
+        suffix = Path(image.filename or "upload.png").suffix or ".png"
+        tmp = tmp_path("api_edit", suffix.lstrip(".") or "png")
+        tmp.write_bytes(await image.read())
+
+        manager = await _ensure_manager()
+        spec: dict[str, Any] = {
+            "prompt": prompt,
+            "input_path": str(tmp),
+            "text_encoder": text_encoder,
+        }
+        if output_resolution is not None:
+            spec["output_resolution"] = int(output_resolution)
+        if negative_prompt:
+            spec["negative_prompt"] = negative_prompt
+        if num_steps is not None:
+            spec["num_steps"] = int(num_steps)
+        if seed is not None:
+            spec["seed"] = int(seed)
+        started = time.monotonic()
+        try:
+            job = manager.submit(spec, task="edit")
+            await _wait_job(manager, job)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        elapsed = time.monotonic() - started
+        adapter = get_adapter()
+        return _file_payload(
+            job.result["path"],
+            prompt=prompt,
+            seed=seed,
+            width=None,
+            height=output_resolution,
+            model=getattr(adapter, "edit_model", None),
+            elapsed_s=elapsed,
+            inline=inline,
+        )
+
+    @app.get("/v1/files/{filename}")
+    async def files(filename: str, _: None = Depends(require_token)) -> FileResponse:
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            raise HTTPException(status_code=400, detail="invalid filename")
+        path = _outputs_dir() / filename
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="file not found")
+        return FileResponse(path, media_type="image/png", filename=filename)
+
+    return app
+
+
+app = create_app()
+
+
+def main() -> None:
+    import uvicorn
+
+    uvicorn.run(app, host=API_HOST, port=API_PORT)
+
+
+if __name__ == "__main__":
+    main()
