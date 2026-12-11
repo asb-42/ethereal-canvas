@@ -10,11 +10,15 @@ import TextEncoderPicker from '../components/TextEncoderPicker.vue'
 import { api } from '../api/client'
 import { useModelsStore } from '../stores/models'
 import { useJobsStore } from '../stores/jobs'
+import { useAssetsStore } from '../stores/assets'
 
 const models = useModelsStore()
 const jobs = useJobsStore()
+const assetsStore = useAssetsStore()
 
 const file = ref<File | null>(null)
+const fromAsset = ref<string | null>(null)
+const lineageId = ref<string | null>(null)
 const prompt = ref('')
 const seed = ref<number | null>(null)
 const encoder = ref('stock')
@@ -33,6 +37,9 @@ const model = computed(() => models.usable.find((m) => m.tasks.includes('edit'))
 function onFile(event: Event): void {
   const input = event.target as HTMLInputElement
   file.value = input.files?.[0] ?? null
+  // A manually chosen file is no longer the library asset, so drop the link.
+  lineageId.value = null
+  fromAsset.value = null
 }
 
 async function submit(): Promise<void> {
@@ -46,6 +53,7 @@ async function submit(): Promise<void> {
   form.append('text_encoder', encoder.value)
   form.append('output_resolution', String(resolution.value))
   if (seed.value !== null) form.append('seed', String(seed.value))
+  if (lineageId.value) form.append('lineage', lineageId.value)
   try {
     const result = await api.edit(form)
     imageUrl.value = await api.fileObjectUrl(result.filename)
@@ -57,8 +65,18 @@ async function submit(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  if (!models.loaded) void models.load()
+onMounted(async () => {
+  if (!models.loaded) await models.load()
+  const carried = assetsStore.takeEditAsset()
+  if (!carried) return
+  try {
+    const blob = await api.assetBlob(carried.id)
+    file.value = new File([blob], carried.filename)
+    lineageId.value = carried.id
+    fromAsset.value = carried.filename
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  }
 })
 </script>
 
@@ -74,6 +92,9 @@ onMounted(() => {
         <div class="field">
           <label>Input image</label>
           <input type="file" accept="image/png,image/jpeg" @change="onFile" />
+          <small v-if="fromAsset" class="muted">
+            Using asset {{ fromAsset }} as the source (recorded in lineage).
+          </small>
         </div>
 
         <div class="field">

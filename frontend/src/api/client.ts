@@ -134,6 +134,16 @@ export const api = {
   fileObjectUrl: (name: string) => objectUrl(`/v1/files/${encodeURIComponent(name)}`),
   assetFileObjectUrl: (id: string) =>
     objectUrl(`/v1/assets/${encodeURIComponent(id)}/file`),
+  assetThumbObjectUrl: (id: string) =>
+    objectUrl(`/v1/assets/${encodeURIComponent(id)}/thumb`),
+
+  async assetBlob(id: string): Promise<Blob> {
+    const res = await fetch(`/v1/assets/${encodeURIComponent(id)}/file`, {
+      headers: authHeaders(),
+    })
+    if (!res.ok) throw new Error(`${res.status}: unable to load asset ${id}`)
+    return res.blob()
+  },
 
   // ------------------------------------------------------------- assets
   listAssets: (params: Record<string, string | number | boolean | undefined> = {}) =>

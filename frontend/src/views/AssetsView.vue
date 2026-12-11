@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
@@ -41,6 +41,23 @@ const sorts = [
   { label: 'Smallest first', value: 'bytes:asc' },
   { label: 'Longest first', value: 'duration_s:desc' },
 ]
+
+const thumbs = reactive<Record<string, string>>({})
+
+async function loadThumbs(): Promise<void> {
+  for (const asset of assets.value) {
+    if (asset.kind !== 'image' || thumbs[asset.id]) continue
+    try {
+      thumbs[asset.id] = await api.assetThumbObjectUrl(asset.id)
+    } catch {
+      /* asset without a thumbnail (e.g. no WebP support) */
+    }
+  }
+}
+
+watch(assets, () => {
+  void loadThumbs()
+})
 
 const selected = ref<Asset | null>(null)
 const detailVisible = ref(false)
@@ -119,6 +136,16 @@ function modify(): void {
   assetsStore.setPending(selected.value.parameters)
   detailVisible.value = false
   router.push('/')
+}
+
+function useInEdit(): void {
+  if (!selected.value) return
+  assetsStore.setEditAsset({
+    id: selected.value.id,
+    filename: selected.value.filename,
+  })
+  detailVisible.value = false
+  router.push('/edit')
 }
 
 async function togglePin(): Promise<void> {
@@ -217,7 +244,8 @@ onMounted(async () => {
         >
           <Column header="Preview" style="width: 6rem">
             <template #body="{ data }">
-              <Tag :value="data.kind" :severity="data.kind === 'image' ? 'info' : 'warn'" />
+              <img v-if="thumbs[data.id]" :src="thumbs[data.id]" class="thumb" alt="" />
+              <Tag v-else :value="data.kind" :severity="data.kind === 'image' ? 'info' : 'warn'" />
             </template>
           </Column>
           <Column header="Prompt">
@@ -267,6 +295,7 @@ onMounted(async () => {
 
         <div class="row" style="margin-bottom: 0.5rem">
           <Button label="Reproduce" icon="pi pi-replay" size="small" @click="reproduce" />
+          <Button label="Use in Edit" icon="pi pi-images" size="small" severity="secondary" @click="useInEdit" />
           <Button label="Modify in Generate" icon="pi pi-pencil" size="small" severity="secondary" @click="modify" />
           <Button :label="selected.pinned ? 'Unpin' : 'Pin'" icon="pi pi-star" size="small" severity="secondary" @click="togglePin" />
           <Button label="Download" icon="pi pi-download" size="small" severity="secondary" :disabled="!mediaUrl" @click="download" />

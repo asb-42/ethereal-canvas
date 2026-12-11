@@ -5,6 +5,7 @@ import { defineStore } from 'pinia'
 export const useAssetsStore = defineStore('assets', {
   state: () => ({
     pending: null as Record<string, unknown> | null,
+    editAsset: null as { id: string; filename: string } | null,
   }),
   actions: {
     setPending(parameters: Record<string, unknown>): void {
@@ -14,6 +15,14 @@ export const useAssetsStore = defineStore('assets', {
       const pending = this.pending
       this.pending = null
       return pending
+    },
+    setEditAsset(asset: { id: string; filename: string }): void {
+      this.editAsset = { ...asset }
+    },
+    takeEditAsset(): { id: string; filename: string } | null {
+      const asset = this.editAsset
+      this.editAsset = null
+      return asset
     },
   },
 })
