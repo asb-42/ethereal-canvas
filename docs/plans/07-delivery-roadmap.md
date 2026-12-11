@@ -10,7 +10,7 @@ runnable. The current Gradio UI and `BackendAdapter` keep working until M6.
 |---|---|
 | M0 Foundations | ✅ registry, engine protocol/hardware, composition, tests |
 | M1 Control plane | ✅ queued jobs, SSE, cancel/retry, sugar endpoints |
-| M2 Frontend (image) | 🟡 core done (Vue SPA, schema forms, Generate/Edit/Jobs/Models, `dist` committed, FastAPI serves it); Playwright E2E + OpenAPI drift check pending |
+| M2 Frontend (image) | ✅ Vue SPA, schema forms, Generate/Edit/Jobs/Models/Video, `dist` committed, FastAPI serves it, Playwright E2E, OpenAPI schema drift check, CI workflow |
 | M3 Video first-class | 🟡 scaffolded: T2V/I2V job path, VideoView, audio, frame export, stub clip; real H3 blocked on S1/S6 (`m3-video-spikes.md`) |
 | M4 Asset library | ⬜ planned |
 | M5 Components & extensibility | ⬜ planned |
