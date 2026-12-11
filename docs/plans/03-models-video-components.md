@@ -29,7 +29,21 @@ whose task is not in `tasks` for the chosen model, with a clear message —
 never a silent fallback.
 
 Task vocabulary (initial): `text_to_image`, `edit`, `inpaint`, `compose`,
-`video`, `image_to_video`, `reference_to_video`, `upscale`, `refine`.
+`text_to_video`, `image_to_video`, `reference_to_video`, `upscale`, `refine`.
+
+### 1.2 Extensibility contract (no new UI per model)
+
+A new model must require **only** a registry descriptor (plus an engine
+loader if its architecture is genuinely new). The descriptor carries
+`parameters_schema` and `ui` hints (`01` §4.1), so the frontend renders the
+model's controls generically (`02` §4.1). The rule the implementation is held
+to:
+
+> Adding a model may add fields to a descriptor and a loader; it may not add a
+> model-specific Vue view, endpoint, or config branch.
+
+This is what turns "support more models" from an open-ended UI cost into a
+bounded data change, and it is why the model registry lands in M0.
 
 ## 2. MiniMax H3 and H3-Image
 
@@ -50,8 +64,38 @@ Neither is a drop-in for `QwenImage21Backend`. The plan treats them as a new
 
 | Descriptor id (proposed) | family | tasks | modalities | engine |
 |---|---|---|---|---|
-| `MiniMaxAI/MiniMax-H3` | `minimax-h3` | `video`, `image_to_video`, `reference_to_video` | text, image, video, audio → video+audio | `diffusers` (or vendor) |
+| `MiniMaxAI/MiniMax-H3` | `minimax-h3` | `text_to_video`, `image_to_video`, `reference_to_video` | text, image, video, audio → video+audio | `diffusers` (or vendor) |
 | `MiniMaxAI/MiniMax-H3-Image` | `minimax-h3` | `text_to_image`, `edit`, `compose`, `upscale` | text, image → image | `diffusers` (or vendor) |
+
+### 2.1 Text encoder: Qwen3-VL-32B (and its abliterated variant)
+
+For MiniMax H3 the **text/conditioning encoder is Qwen3-VL-32B**. This is the
+part the operator will actually want to vary, and it is where abliterated
+support matters most for this family. It is modelled as a `text_encoder`
+component with a `safety_variant` flag (`06`):
+
+| Variant | id (proposed) | notes |
+|---|---|---|
+| stock | `MiniMaxAI/…Qwen3-VL-32B` (upstream) | default; the standard variant is known to sometimes add elements that were **not** prompted |
+| abliterated | `pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF` | refusal behaviour removed; ships as **GGUF** (quantised); needs a GGUF-capable runner |
+
+Consequences for the plan:
+
+- **GGUF changes the engine story.** A GGUF encoder cannot be loaded by the
+  in-process `transformers` path the way the Qwen-Image Heretic encoder is
+  (`image_21.py:_ensure_text_encoder`). It needs a GGUF runtime
+  (`llama.cpp`, `vLLM`, or possibly TensorFold). This is exactly the kind of
+  question the TensorFold discovery track (`04`) should answer: whether a
+  fast local runner can serve the encoder (ideally exposing embeddings, or a
+  chat endpoint if the pipeline can consume it).
+- **Quality is an empirical question.** Whether the abliterated encoder
+  actually helps — and whether the stock one's unprompted additions are worse
+  — can only be settled after implementation. The plan therefore treats it as
+  an evaluation deliverable, not an assumption: a small fixed prompt set with
+  "elements present / not prompted / instruction adherence" scoring, run for
+  stock vs abliterated.
+- **Never silent.** Selecting the abliterated encoder is explicit and recorded
+  in provenance; see `06`.
 
 Notes and constraints to resolve in the spike (see §6 and `07`):
 
@@ -66,24 +110,37 @@ Notes and constraints to resolve in the spike (see §6 and `07`):
   must **unload one family before loading another** (a capability the current
   `adapter.shutdown()` half-has; `04` makes it explicit).
 
-## 3. Video support (new output modality)
+## 3. Video: T2V and I2V as first-class (equal to T2I/I2I)
 
-Video is a new first-class output, not a bigger image:
+Per D9, **text-to-video (T2V)** and **image-to-video (I2V)** are built and
+prioritised **alongside** text-to-image and image-to-image, not as a later
+phase. They use the same `JobSpec`/`CompositionSpec`, the same asset library,
+the same progress/cancel model, and the same UI prominence.
 
-- **Job type** `video` / `image_to_video` / `reference_to_video`; job output
-  is one or more video assets (+ optional audio track).
-- **Asset kind** `video` (mp4/webm) and `audio` (m4a/wav) in the AssetStore
-  (`05`), with `duration`, `fps`, `resolution`, `has_audio` in metadata.
+- **Jobs**: `text_to_video`, `image_to_video`, `reference_to_video`; output is
+  one or more video assets plus an optional audio track.
+- **Audio is a first-class modality, not a side effect.** A video generator
+  that produces sound (as H3 does) yields a paired `audio` asset (or an
+  embedded audio stream) with its own metadata; the library indexes, plays,
+  sorts and traces it like any other asset.
+- **Asset kinds**: `video` (mp4/webm) and `audio` (m4a/wav) in the
+  AssetLibrary (`05`), with `duration`, `fps`, `resolution`, `has_audio`,
+  codec and sample rate in metadata.
 - **Progress**: video is long; SSE `progress` events report frame/step and
-  fractional completion; the Jobs view shows ETA from measured rates.
+  fractional completion; `JobsView` shows ETA from measured rates.
 - **Determinism**: seed + frame count + fps + model + components are recorded;
-  note that some vendors' 2K regenerate stage is non-deterministic and must be
-  flagged in provenance rather than promised reproducible.
-- **UI**: `VideoView` with prompt/reference slots (9 image / 3 video / 3 audio),
-  duration (4–15 s) + resolution controls, a `<video>` preview, a frame
-  scrubber, and "export frames" / "use frame as image reference".
+  a vendor 2K *regenerate* stage that is not reproducible must be flagged in
+  provenance rather than promised deterministic.
+- **UI**: `VideoView` with prompt/reference slots (H3: up to 9 reference
+  images, 3 video, 3 audio), duration (4–15 s) and resolution controls, a
+  `<video>` preview with audio, a frame scrubber, "export frame as image
+  asset", and "use frame/image as an I2I reference".
 - **Config**: the `metadata.formats.video: "MP4"` hint already in
   `model_config.yaml` becomes real output handling rather than a comment.
+
+The same registry-driven form mechanism (`02` §4.1) means a future video model
+adds its duration/fps/reference fields via `parameters_schema`; `VideoView`
+itself stays generic.
 
 ## 4. Component stack (refiner, VAE, LoRA)
 
@@ -170,6 +227,8 @@ fallback chain. The component layer multiplies the number of resident things
 | S2 | H3 video memory/time on the GB10 at 768p and 2K for 5 s / 15 s | measured table + recommendation |
 | S3 | Which LoRA/VAE/refiner formats are common for the current + target families | compatibility matrix in `builtin.yaml` |
 | S4 | Does an alternate VAE or refiner change determinism? | golden test + note |
+| S5 | H3 Qwen3-VL-32B text encoder: does stock inject unprompted elements, and does the abliterated variant improve adherence? | fixed prompt set + scoring sheet (stock vs abliterated) |
+| S6 | Can a GGUF/quantised encoder run via `llama.cpp`/`vLLM`/**TensorFold** and feed the pipeline (embeddings or compatible endpoint)? | runtime decision + bridge design |
 
 ## 7. Acceptance criteria
 
@@ -178,7 +237,10 @@ fallback chain. The component layer multiplies the number of resident things
 - A `CompositionSpec` with base + ≥2 LoRAs + alternate VAE + refiner runs
   end-to-end, and its provenance fully reproduces it.
 - An incompatible component fails before any model loads.
-- A video job produces an `mp4` asset with audio metadata, streamable in the
-  UI, seeded and provenance-recorded (or flagged non-reproducible if the model
-  is).
+- T2V and I2V run through the same job/asset path as T2I/I2I; a video job
+  produces an `mp4` (+ audio) asset streamable in the UI, seeded and
+  provenance-recorded (or flagged non-reproducible if the model is).
+- The H3 text encoder (stock and abliterated GGUF) can be selected explicitly;
+  the chosen variant is recorded in provenance; the S5/S6 evaluation is
+  documented.
 - No two large model families are resident at once.

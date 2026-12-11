@@ -37,7 +37,7 @@ plan mostly *names* those seams and widens them rather than rewriting.
 ┌───────────────┴──────────────────────────────────────────────────────┐
 │ L4  Control plane — FastAPI (modules/api)                             │
 │     /v1/jobs  /v1/models  /v1/components  /v1/assets  /v1/engines      │
-│     JobManager (single-flight queue) · EventBus (SSE) · auth          │
+│     JobManager (queued, one running) · EventBus (SSE) · auth          │
 └───────────────▲──────────────────────────────────────────────────────┘
                 │ JobSpec / CompositionSpec
 ┌───────────────┴──────────────────────────────────────────────────────┐
@@ -129,9 +129,17 @@ class ModelDescriptor:
     license_key: str             # key into model_access.MODEL_LICENSES
     safety_variants: dict        # {"encoders": ["stock","heretic"], ...}
     default_components: dict     # vae id, scheduler, recommended steps
+    parameters_schema: dict      # declarative field list -> generic UI form
+    ui: dict                     # capability panels, labels, grouping hints
     memory_profile: dict         # measured/estimated, per resolution
     notes: str
 ```
+
+`parameters_schema` is the key to "no new UI per model": it declares the
+fields, types, ranges and defaults (steps, guidance, duration, fps, reference
+slots, …). The frontend renders a `DynamicParameterForm` from it
+(`02-frontend-migration.md` §4), so adding a model is a registry change, not a
+new Vue view.
 
 ### 4.2 ComponentDescriptor
 
@@ -211,26 +219,37 @@ class HardwareProfile:
     notes: list[str]
 ```
 
-## 5. Job lifecycle (control plane)
+## 5. Job lifecycle (queued job list)
+
+The control plane owns a **job list**: many jobs may be submitted, exactly one
+runs at a time (one resident pipeline), the rest wait in a FIFO queue. This is
+the accepted concurrency model (D4); it keeps the GB10 memory budget safe
+while letting a user line up work and see it.
 
 ```
 POST /v1/jobs  {JobSpec}
-   → validate (registry, capabilities, licence)
+   → validate (registry, capabilities, licence, hardware budget)
    → AssetStore.resolve_references()
-   → queue (single-flight; a running job blocks the next)
-   → SSE stream  GET /v1/jobs/{id}/events
-        queued → started → progress(i,n) → log → asset → done|error|cancelled
-   → on completion: persist assets + provenance, append runlog, git-commit log
+   → append to JobQueue (state: queued)
+   → scheduler picks the next queued job when the runner is idle
+
+GET /v1/jobs                 → list (queued / running / done / failed / cancelled)
+GET /v1/jobs/{id}            → single job + provenance
+GET /v1/jobs/{id}/events     → SSE: queued|started|progress(i,n)|log|asset|done|error|cancelled
+POST /v1/jobs/{id}/cancel    → per-job cancel token (running or queued)
+POST /v1/jobs/{id}/retry     → re-enqueue an unchanged spec (audited)
 ```
 
-- The **single-flight** invariant is preserved: one resident pipeline, one
-  running job; the API's existing `asyncio.Lock` (`modules/api/server.py`)
-  generalises into `JobManager`. This keeps the GB10 memory budget safe.
-- Cancellation reuses the existing abort mechanism (the `.abort_generation`
-  flag in `ui_gradio`, generalised to a per-job cancel token).
-- Synchronous endpoints (`POST /v1/generate`, `POST /v1/edit`) remain as
-  thin sugar over the async job API for the current API users and the Gradio
-  UI, and stay backward compatible (`docs/api.md`).
+- **Single resident pipeline** is preserved: the queue serialises execution,
+  and `ModelRuntime` only switches model families between jobs (unload/reload).
+- **Queue controls** (settings): max queued jobs, optional per-job priority,
+  pause/resume, and "cancel all queued". None of these change the one-at-a-time
+  execution invariant.
+- **Cancellation** generalises the existing `.abort_generation` flag into a
+  per-job cancel token; a cancelled job never writes a partial asset.
+- **Compatibility:** `POST /v1/generate` and `POST /v1/edit` remain as
+  synchronous sugar over the job API (submit + await), so `docs/api.md` and the
+  Gradio UI keep working unchanged.
 
 ## 6. Config evolution
 
@@ -295,6 +314,7 @@ Carried over from `docs/design_rationale.md` unless explicitly revisited:
 
 - A developer can name, for every new feature in `03`–`06`, the module and
   contract it plugs into without touching unrelated modules.
-- The single-resident-pipeline and single-flight invariants are explicit.
+- The single-resident-pipeline and "queued, one running" invariants are
+  explicit.
 - The three legacy behaviours that must not regress (determinism, licence
   gating, abliterated encoder switching) each have a named mechanism above.

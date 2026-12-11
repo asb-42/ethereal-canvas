@@ -8,109 +8,137 @@ runnable. The current Gradio UI and `BackendAdapter` keep working until M6.
 
 | WS | Name | Owner surface | Primary documents |
 |----|------|---------------|-------------------|
-| W1 | Control plane (jobs, SSE, API) | `modules/api` | `01`, `02` |
+| W1 | Control plane (queued jobs, SSE, API) | `modules/api` | `01`, `02` |
 | W2 | Registry & composition | `modules/registry`, `modules/composition` | `01`, `03` |
 | W3 | Engines & hardware | `modules/engine` | `04` |
 | W4 | Frontend | `frontend/` | `02` |
-| W5 | Asset store | `modules/assets` | `05` |
-| W6 | Models & video | descriptors + engine loaders | `03` |
-| W7 | Abliterated support | registry + encoder loader + picker | `06` |
+| W5 | Asset library | `modules/assets` | `05` |
+| W6 | Models, video & audio | descriptors + engine loaders | `03` |
+| W7 | Abliterated support | registry + encoder loaders + picker | `06` |
 
 ## 2. Milestones
 
 ### M0 — Foundations (no user-visible change)
 
-- `modules/registry` schema + `builtin.yaml` describing Qwen-Image 2.1,
-  2512/2511, the PE rewriters and the Heretic encoder.
-- `modules/engine/protocol.py` + `hardware.py`; `EngineManager` with only
-  `DiffusersEngine` (delegating to the existing `BackendAdapter`).
+- `modules/registry` schema + `builtin.yaml` (Qwen-Image 2.1, 2512/2511, PE
+  rewriters, Heretic encoder, MiniMax H3/H3-Image, H3 Qwen3-VL-32B stock +
+  abliterated GGUF) with `parameters_schema` for generic UI.
+- `modules/engine/protocol.py`, `hardware.py`, `EngineManager` with
+  `DiffusersEngine` (delegating to the existing `BackendAdapter`) + a `stub`
+  engine.
 - `modules/composition/spec.py` + validation.
-- Tests: registry validation, engine selection, composition rejection cases.
+- `model_access` entries for the new checkpoints (H3, H3-Image, Qwen3-VL-32B
+  stock/abliterated) — unresolved keys are review-required, not permitted.
+- Tests: registry validation, engine selection, composition rejection, licence
+  gate for new keys.
 - **Exit:** the existing app runs unchanged through the new abstractions;
-  `/v1/models` now served from the registry.
+  `/v1/models` is served from the registry.
 
-### M1 — Control plane
+### M1 — Control plane (queued job list)
 
-- `JobManager` (single-flight), `EventBus` (SSE), `POST /v1/jobs`,
-  `GET /v1/jobs`, `GET /v1/jobs/{id}/events`, cancel.
-- Synchronous `/v1/generate` and `/v1/edit` reimplemented as sugar over jobs;
-  behaviour and response shape unchanged (`docs/api.md`).
-- OpenAPI schemas stabilised; CORS for the dev frontend.
-- **Exit:** the existing Gradio UI (or a curl script) drives generation and
-  editing entirely through the job API; SSE streams step progress.
+- `JobManager` owning a **queue**: many submitted, one running; FIFO with
+  optional priority; pause/resume/cancel; retry.
+- `EventBus` + SSE: `POST /v1/jobs`, `GET /v1/jobs`,
+  `GET /v1/jobs/{id}/events`, `POST /v1/jobs/{id}/cancel|retry`.
+- Synchronous `/v1/generate`, `/v1/edit` reimplemented as submit-and-await
+  sugar; response shape unchanged (`docs/api.md`).
+- OpenAPI stabilised; CORS for the dev frontend.
+- **Exit:** generate/edit driven entirely through the job queue; SSE streams
+  step progress; a queued list survives while one job runs.
 
-### M2 — Frontend parity
+### M2 — Frontend parity (image) + generic forms
 
-- `frontend/` scaffold (Vue 3 + TS + PrimeVue + Vite), API client generated
-  from OpenAPI, Pinia stores, `useJobStream`.
-- `GenerateView` + `EditView` to full parity (prompt, seed, size, encoder,
-  rewriter, progress, cancel, download; `02` §5).
-- FastAPI serves `frontend/dist`; Gradio remains the fallback.
-- Playwright golden flows against `EC_ENGINE=stub`.
-- **Exit:** the parity matrix is green; a human can do everything the Gradio
-  UI does in the new UI.
+- `frontend/` scaffold (Vue 3 + TS + PrimeVue + Vite), OpenAPI client,
+  Pinia stores, `useJobStream`, `JobsView` with queue controls.
+- `GenerateView` + `EditView` to full parity, built on
+  `DynamicParameterForm` (schema-driven) — no per-model controls.
+- `frontend/dist` built and **committed** (D10); FastAPI serves it; Gradio is
+  the fallback.
+- Playwright golden flows against `EC_ENGINE=stub`; bundle-reproducibility
+  check in CI.
+- **Exit:** every existing Gradio row in `02` §5 is green in the new UI.
 
-### M3 — Components & models UI
+### M3 — Video first-class (T2V + I2V), equal priority
 
-- `ComponentsView` + `ComponentStackEditor` (LoRA/VAE/refiner),
-  `ModelsView` (registry browser + licence status + download), `JobsView`.
-- `03` §4 composition end-to-end on Qwen-Image 2.1 (≥2 LoRAs + alt VAE +
-  refiner), with provenance.
-- **Exit:** a composed job reproduces from its provenance; incompatible
-  compositions fail before loading.
+- H3/H3-Image loader per spike S1; H3 text encoder Qwen3-VL-32B (stock and
+  abliterated GGUF per S6) as selectable components.
+- `VideoView`: T2V/I2V/reference-to-video, duration/resolution, audio,
+  inline playback, frame export → image asset; **same priority and layout
+  weight as Generate/Edit**.
+- Video + audio assets, metadata (fps, duration, codec, sample rate), SSE
+  progress/ETA, cancellation.
+- S5 quality evaluation (stock vs abliterated encoder, unprompted elements)
+  written up.
+- **Exit:** a seeded T2V and I2V job each produce a playable mp4 (+ audio)
+  asset; the abliterated encoder is selectable and recorded; video is not
+  hidden behind a "beta" afterthought.
 
-### M4 — Asset store
+### M4 — Asset library at scale
 
-- `modules/assets` (store, index, lineage, gc) + `assets rebuild`.
-- Migrate `runtime/outputs/`; runtime writes through the store; `/v1/assets*`
-  endpoints; `/v1/files/{name}` alias.
-- `AssetsView` + persistent asset tray + `LineageTree`; send-to-* actions.
-- **Exit:** `05` §12 acceptance criteria met; generator ⇄ editor loop is
-  visible as lineage.
+- `modules/assets` (sharded store, index, lineage, gc) + `assets rebuild`.
+- Migrate `runtime/outputs/`; runtime writes through the library;
+  `/v1/assets*` (filter/sort/keyset paging/parameters/reproduce); `/v1/files`
+  alias.
+- `AssetsView`: virtualized table/gallery, parameter search panel, sorting,
+  **Reproduce** / **Modify in …**, lineage tree, persistent tray, audio/video
+  playback.
+- **Exit:** `05` §14 acceptance criteria met; a collection well beyond 400
+  assets lists/sorts/searches without a flat-dir penalty; old generations
+  reproduce from stored parameters.
 
-### M5 — Video & TensorFold
+### M5 — Components & model extensibility
 
-- MiniMax H3/H3-Image spikes (S1–S4 in `03` §6); implement the loaders the
-  spikes validate.
-- `VideoView` (image/video/audio reference slots, duration/resolution, inline
-  playback, frame export); video assets + audio metadata.
-- `TensorFoldEngine` wired for prompt rewrite + asset captioning with
-  in-process fallback; hardware profile endpoint.
-- **Exit:** a seeded video job produces a playable mp4 asset; TensorFold-down
-  degrades only LLM roles; hardware profile is accurate.
+- `ComponentStackEditor` (LoRA/VAE/refiner) end-to-end on Qwen-Image 2.1
+  (≥2 LoRAs + alt VAE + refiner) with full provenance.
+- `ModelsView` (registry browser, licence status, download) and
+  `ComponentsView`.
+- Add a second non-H3 model family using **descriptor only** to prove the
+  "no new UI" contract.
+- **Exit:** a composed job reproduces from provenance; a new model appears in
+  the UI with a generated form and zero new Vue views.
 
-### M6 — Retire Gradio, polish
+### M6 — TensorFold discovery, polish, retire Gradio
 
-- Demote `modules/ui_gradio` behind `EC_UI=gradio`; then remove.
-- Deprecate `runner_simple.py`; fold `BackendAdapter` into `ModelRuntime`.
-- Docs refresh (`user_guide.md`, `architecture.md`, `api.md`, new frontend
-  guide); pin frontend deps; release notes + rollback instructions.
-- **Exit:** `modules/ui_gradio` removed; app runs Vue + API only.
+- Time-boxed TensorFold discovery (`04` §4): written verdict
+  (adopt/defer/drop) on the GGUF text-encoder, prompt-rewriter, captioning and
+  hardware roles.
+- Demote `modules/ui_gradio` behind `EC_UI=gradio`, then remove; fold
+  `BackendAdapter` into `ModelRuntime`.
+- Docs refresh (`user_guide.md`, `architecture.md`, `api.md`, frontend guide);
+  pin frontend deps; release notes + rollback.
+- **Exit:** `modules/ui_gradio` removed (or opt-in for one release); the
+  TensorFold verdict is recorded.
 
 ## 3. Dependency graph
 
 ```
-M0 ──► M1 ──► M2 ──► M3 ──► M5
+M0 ──► M1 ──► M2 ──► M3 (video, equal priority)
         │      │      │
-        └──► M4 (asset store) ──┘
-                            M6 (after M2–M5)
-W7 (abliterated) threads through W2/W3/W4 continuously (M0→M6)
+        │      └──► M4 (asset library) ──► M5 (components)
+        │                          │
+        └──────────────────────────┴──► M6 (TensorFold discovery + retire Gradio)
+W7 (abliterated) threads through M0→M6 continuously
 ```
 
-M4 can proceed in parallel with M2/M3 once M1 is stable. M5 depends on
-M3 (components) and M4 (video assets).
+- M3 depends on M1 (jobs/SSE) and M2 (UI shell), and on spikes S1/S6.
+- M4 can start in parallel with M3 once M1 is stable, and should not block
+  video: M3 uses the basic ingest path, M4 adds scale/search/reproduce.
+- M5 follows M4 because component provenance is shown in the asset detail.
+- M6 is last; its TensorFold portion is deliberately decoupled from the
+  critical path.
 
 ## 4. Testing strategy
 
 | Level | Scope | Notes |
 |---|---|---|
-| Unit | registry, composition validation, engine selection, asset index | pure Python, no torch where possible |
-| Backend integration | `tests/test_qi21_backend.py` extended; component stack; job lifecycle | requires the `.venv-qi21` stack |
-| Determinism / golden | same seed ⇒ same hash for (base), (base+LoRA), (base+VAE), (refiner) | the core invariant; `tests/test_reproducibility.py` |
-| API contract | OpenAPI ↔ `types.gen.ts`; SSE event schema | drift fails CI |
-| Frontend unit/component | Vitest + MSW | stores, composables, tricky views |
-| E2E | Playwright against `EC_ENGINE=stub` | generate, edit, compose, asset lineage, video |
-| Memory/perf | peak RSS/VRAM per composition | extends the measured tables in `user_guide.md` |
+| Unit | registry, composition validation, engine selection, asset index, queue | pure Python where possible |
+| Backend integration | `tests/test_qi21_backend.py` extended; components; video; job queue | requires `.venv-qi21` |
+| Determinism / golden | same seed ⇒ same hash for (base), (base+LoRA), (base+VAE), (refiner), (T2V/I2V) | `tests/test_reproducibility.py`; video flagged if vendor stage is non-deterministic |
+| API contract | OpenAPI ↔ `types.gen.ts`; SSE event schema; bundle drift | drift fails CI |
+| Frontend unit/component | Vitest + MSW | stores, `useJobStream`, `DynamicParameterForm`, stack editor |
+| E2E | Playwright against `EC_ENGINE=stub` | T2I, I2I, T2V, I2V, asset lineage, reproduce/modify |
+| Asset scale | tens of thousands of synthetic records; verify paging/sort/search and bounded dirs | no UI freeze, no flat-dir scan |
+| Memory/perf | peak VRAM/RAM per composition & video length | extends `user_guide.md` tables |
 
 Hardware-dependent tests are skipped (not failed) on machines without the
 GB10 stack, matching the current `tests/` style.
@@ -119,54 +147,60 @@ GB10 stack, matching the current `tests/` style.
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| TensorFold cannot run the diffusion path (it is an LLM engine) | blocks "all-inference-on-TensorFold" | Scope it as LLM roles + hardware binding (D6); keep `DiffusersEngine`; schedule the R&D spike; engine interface stays swappable |
-| MiniMax H3 has no `diffusers` pipeline / vendor-only 2K stage | video feature slips | Spike S1 first; keep video behind a flag so image work is not blocked; document API-only stages |
-| 33B H3 + Qwen 2.1 cannot co-reside | OOM on the GB10 | ModelRuntime unload/reload between families; pre-run memory plan; measure in S2 |
-| Determinism breaks as components are added | loses a core guarantee | Golden-hash tests per component; provenance records order/weights; fuse toggles marked non-bit-exact |
+| TensorFold is LLM-only; unclear benefit | wasted effort | Time-boxed M6 discovery; engine seam in M0 delivered regardless; explicit adopt/defer/drop verdict |
+| H3 has no `diffusers` pipeline / vendor-only 2K stage | video slips | Spike S1 first; video behind a capability flag so image work is never blocked; document API-only stages |
+| 33B H3 + Qwen 2.1 cannot co-reside | OOM on GB10 | ModelRuntime unload/reload between families; pre-run memory plan; measure in S2 |
+| Abliterated GGUF encoder needs a runtime/embeddings bridge | H3 encoder variant delayed | S6 spike; stock encoder remains the default; fail loudly if runtime absent |
+| Asset library becomes a second source of truth | audit drift | Files + sidecars authoritative; index rebuildable; `assets rebuild` tested |
+| Flat-dir / large-collection slowdown returns | sluggish UI/startup | Sharded hash layout + server-side paging by design; scale test in M4 |
+| Determinism breaks as components/video are added | loses a core guarantee | Golden-hash tests; provenance records order/weights/engine; fuse toggles marked non-bit-exact |
 | Gradio removal regresses a workflow | user pain | Strangler migration; parity gate; Gradio kept until M6 |
-| Node build dependency surprises operators | install friction | Python runtime never needs Node; committed `frontend/dist` fallback to Gradio |
-| Asset store becomes a second source of truth | audit drift | Files + sidecars are authoritative; index rebuildable; `assets rebuild` tested |
-| Licence gate bypassed by a new component path | legal risk | Registry `license_key` required; `model_access.require` in the loading path; test |
-| Abliterated support quietly dropped in the rewrite | loses a requested feature | W7 threads through every milestone; `06` §8 acceptance tests |
+| `frontend/dist` commit drifts from source | stale UI | CI rebuild-and-diff check; pinned lockfile/Node; documented exception (D11) |
+| Licence gate bypassed by a new component path | legal risk | Registry `license_key` required; `model_access.require` in load path; tests |
 
 ## 6. Effort estimate (rough, single experienced dev)
 
-Estimates are ordinal (ideal-person-days), not commitments:
+Ordinal ideal-person-days, not commitments:
 
 | Milestone | Estimate |
 |---|---|
-| M0 Foundations | 5–7 |
-| M1 Control plane | 4–6 |
-| M2 Frontend parity | 10–15 |
-| M3 Components & models UI | 8–12 |
-| M4 Asset store | 7–10 |
-| M5 Video & TensorFold | 15–25 (spike-dependent) |
-| M6 Retire Gradio + polish | 5–8 |
+| M0 Foundations | 6–8 |
+| M1 Control plane (queued jobs) | 5–7 |
+| M2 Frontend parity + generic forms + dist | 10–15 |
+| M3 Video first-class (T2V/I2V, audio, H3 encoder) | 15–25 (spike-dependent) |
+| M4 Asset library at scale | 10–14 |
+| M5 Components & extensibility | 8–12 |
+| M6 TensorFold discovery + retire Gradio + polish | 6–10 |
 | Docs/testing throughout | ~20% overhead |
 
-The M5 range is the widest because it hinges on the MiniMax/TensorFold spikes.
+M3 is the widest because it hinges on S1/S6; the TensorFold portion of M6 is
+intentionally small and separable.
 
 ## 7. Definition of done (per milestone)
 
 - New code has tests (unit + relevant integration/golden).
-- `docs/` updated in the same change; a developer guide note for new modules.
+- `docs/` updated in the same change; a developer note for new modules.
 - No regression to: determinism, licence gating, abliterated switching,
   single resident pipeline.
 - Commits are small, English, and atomic (`OPENCODE_RULES.md`).
 - The app starts and serves whichever UI is currently default.
 
-## 8. Open questions needing a product decision
+## 8. Decisions and remaining questions
 
-- **Q1 (D6):** TensorFold scope — LLM roles + hardware binding (this plan) or
-  attempt the full pipeline (needs an R&D track)?
-- **Q2:** Is video in the first user-facing release, or a follow-up after
-  image parity? (Plan: follow-up, M5.)
-- **Q3:** Which abliterated base/image models beyond the Heretic text encoder
-  are wanted (`06` §4)?
-- **Q4:** Concurrency — stay strictly single-flight, or allow a queued
-  multi-job list with one running at a time (the plan assumes the latter is
-  fine because it is still one resident pipeline)?
-- **Q5:** Should the built `frontend/dist` be committed to the repo, or built
-  in the installer/CI (no generated binaries committed per
-  `OPENCODE_RULES.md` leans toward build-in-installer, but that needs Node on
-  the operator machine)?
+Resolved in this revision:
+
+- **Video** is equal-priority with images (D9, M3).
+- **Concurrency** is a queued job list, one running (D4, M1).
+- **`frontend/dist`** is committed (D10/D11).
+- **First abliterated target beyond Qwen-Image**: H3 Qwen3-VL-32B, incl. the
+  abliterated GGUF (`06` §3.3).
+- **TensorFold** is a low-priority discovery track; engine abstraction early
+  (D6, M0/M6).
+
+Still open:
+
+- **Q4** TensorFold verdict after discovery (expected M6).
+- **Q5** Which additional model family beyond Qwen-Image and MiniMax H3 proves
+  the extensibility contract in M5 (registry makes it cheap, but the pilot
+  should be chosen).
+- **Q6** Asset retention defaults for video/audio (storage-heavy) vs. images.

@@ -75,6 +75,45 @@ default set for Qwen-Image 2.1.
 badges abliterated ones. The choice persists per model and is shown in the
 asset tray/detail.
 
+### 3.3 MiniMax H3: Qwen3-VL-32B (stock and abliterated)
+
+The first concrete abliterated target beyond Qwen-Image is MiniMax H3's text
+encoder, **Qwen3-VL-32B**:
+
+| Variant | id | format |
+|---|---|---|
+| stock | upstream H3 Qwen3-VL-32B | full precision / as shipped |
+| abliterated | `pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF` | **GGUF** (quantised) |
+
+Descriptor sketch:
+
+```yaml
+- id: pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF
+  kind: text_encoder
+  compatible_families: [minimax-h3]
+  safety_variant: true
+  format: gguf
+  license_key: pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF
+  notes: "Abliterated Qwen3-VL-32B for H3; quantised (GGUF)."
+```
+
+Two things this adds to the existing mechanism:
+
+- **GGUF needs a GGUF runtime.** Unlike the in-process Qwen-Image Heretic
+  encoder (`image_21.py:_ensure_text_encoder`), a GGUF model is served by a
+  quantised runner (`llama.cpp`, `vLLM`, or possibly TensorFold; see `04` §4).
+  The component loader therefore has a `format` field and picks a compatible
+  runtime. If the runtime exposes embeddings, the pipeline consumes them; if it
+  only speaks chat, the encoder role is not viable until bridged.
+- **Quality is empirical, not assumed.** The stock encoder is observed to add
+  elements that were **not prompted**. Whether the abliterated variant is
+  better for our use is evaluated *after* implementation on a fixed prompt set
+  (S5 in `03` §6), scoring unprompted additions and instruction adherence.
+  The plan commits to measuring, not to preferring either variant.
+
+Selection is explicit and recorded in provenance, including the quantisation
+and runtime used.
+
 ## 4. Scope beyond text encoders
 
 The same mechanism covers, when artefacts exist:
@@ -113,6 +152,9 @@ on mismatch, provenance recording.
   `safety_variant: true` for the active family.
 - **Licence** test: an unaccepted abliterated checkpoint is refused with the
   accept command.
+- **GGUF/runtime** test: the H3 Qwen3-VL-32B abliterated GGUF is only offered
+  when a working GGUF runtime is present; a missing runtime fails loudly with
+  an actionable message, never by silently using the stock encoder.
 
 ## 7. Legal / ethical note (for the docs, not code)
 
@@ -126,7 +168,10 @@ on mismatch, provenance recording.
 ## 8. Acceptance criteria
 
 - The Heretic encoder keeps working exactly as today after the frontend move.
-- Any new abliterated checkpoint is addable via a registry entry alone and
-  appears in the normal picker.
+- Any new abliterated checkpoint (incl. the H3 Qwen3-VL-32B GGUF) is addable
+  via a registry entry alone and appears in the normal picker.
 - No code path can silently run a different encoder than the one selected.
-- Provenance in every output records the safety variant explicitly.
+- Provenance in every output records the safety variant, quantisation and
+  runtime explicitly.
+- The stock-vs-abliterated quality evaluation (S5) is written down, including
+  unprompted-element observations.
