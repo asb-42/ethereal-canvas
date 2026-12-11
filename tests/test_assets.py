@@ -115,6 +115,47 @@ def test_rebuild_from_sidecars(store: AssetStore):
     assert store.find_by_filename("r0.png") is not None
 
 
+def test_prefix_search(store: AssetStore):
+    store.ingest_bytes(_png(), kind="image", mime="image/png",
+                       parameters={"prompt": "a lighthouse in fog"})
+    assert len(store.list(q="light")[0]) == 1
+    assert len(store.list(q="lighthouse")[0]) == 1
+    assert store.list(q="absent")[0] == []
+
+
+def test_thumbnail_is_generated_and_cached(store: AssetStore):
+    record = store.ingest_bytes(_png("red", (64, 64)), kind="image", mime="image/png")
+    thumb = store.ensure_thumbnail(record)
+    assert thumb is not None and thumb.is_file()
+    assert thumb.suffix == ".webp"
+    assert store.ensure_thumbnail(record) == thumb  # cached
+    # non-image assets have no thumbnail
+    video = store.ingest_bytes(b"x", kind="video", mime="video/mp4")
+    assert store.ensure_thumbnail(video) is None
+
+
+def test_gc_retention_window(store: AssetStore, monkeypatch):
+    record = store.ingest_bytes(_png("red"), kind="image", mime="image/png")
+    monkeypatch.setattr(store.index, "expired", lambda cutoff: [store.get(record.id)])
+    assert store.gc(dry_run=True, older_than_days=7) == [record.id]
+    assert store.abs_path(record).is_file()  # dry run
+    assert store.gc(dry_run=False, older_than_days=7) == [record.id]
+    assert store.get(record.id) is None
+
+
+def test_export_import_zip(store: AssetStore, tmp_path: Path):
+    store.ingest_bytes(_png("red"), kind="image", mime="image/png",
+                       filename="a.png", parameters={"prompt": "exported"})
+    bundle = tmp_path / "bundle.zip"
+    assert store.export_zip(bundle) == 1 and bundle.is_file()
+
+    other = AssetStore(root=tmp_path / "assets2")
+    assert other.import_zip(bundle) == 1
+    assert other.stats()["count"] == 1
+    found, _ = other.list(q="exported")
+    assert len(found) == 1
+
+
 def test_import_dir(store: AssetStore, tmp_path: Path):
     legacy = tmp_path / "outputs"
     legacy.mkdir()

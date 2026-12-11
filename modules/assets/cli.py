@@ -31,6 +31,13 @@ def main(argv: list[str] | None = None) -> int:
 
     gc = sub.add_parser("gc", help="remove soft-deleted, unpinned assets")
     gc.add_argument("--apply", action="store_true", help="actually delete")
+    gc.add_argument("--older-than-days", type=int, default=None,
+                    help="also remove live assets older than N days")
+
+    exp = sub.add_parser("export", help="write a backup bundle (zip)")
+    exp.add_argument("path", type=Path)
+    impz = sub.add_parser("import-zip", help="restore a bundle produced by export")
+    impz.add_argument("path", type=Path)
 
     sub.add_parser("stats", help="print library statistics")
 
@@ -42,11 +49,16 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "import":
         print(f"imported {store.import_dir(args.directory, source=args.source)} asset(s)")
     elif args.command == "gc":
-        removed = store.gc(dry_run=not args.apply)
+        removed = store.gc(dry_run=not args.apply,
+                           older_than_days=args.older_than_days)
         verb = "removed" if args.apply else "would remove"
         print(f"{verb} {len(removed)} asset(s)")
         for asset_id in removed:
             print(f"  {asset_id}")
+    elif args.command == "export":
+        print(f"exported {store.export_zip(args.path)} blob(s) to {args.path}")
+    elif args.command == "import-zip":
+        print(f"imported {store.import_zip(args.path)} asset(s)")
     elif args.command == "stats":
         print(json.dumps(store.stats(), indent=2))
     return 0

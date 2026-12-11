@@ -84,6 +84,35 @@ _PARAM_COLUMNS = (
     "strength", "text_encoder_id", "vae_id", "refiner_id",
 )
 
+#: Full-text search over prompts. External-content FTS5 with triggers; if the
+#: SQLite build lacks FTS5 the index falls back to ``LIKE``.
+_FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts
+  USING fts5(prompt, content='assets', content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS assets_ai AFTER INSERT ON assets BEGIN
+  INSERT INTO assets_fts(rowid, prompt) VALUES (new.rowid, new.prompt);
+END;
+CREATE TRIGGER IF NOT EXISTS assets_ad AFTER DELETE ON assets BEGIN
+  INSERT INTO assets_fts(assets_fts, rowid, prompt)
+    VALUES('delete', old.rowid, old.prompt);
+END;
+CREATE TRIGGER IF NOT EXISTS assets_au AFTER UPDATE ON assets BEGIN
+  INSERT INTO assets_fts(assets_fts, rowid, prompt)
+    VALUES('delete', old.rowid, old.prompt);
+  INSERT INTO assets_fts(rowid, prompt) VALUES (new.rowid, new.prompt);
+END;
+"""
+
+
+def _fts_query(q: str) -> Optional[str]:
+    """Prefix-AND FTS5 query from free text; None if no usable terms."""
+    import re
+
+    terms = [t for t in re.split(r"[^0-9A-Za-z]+", q) if t]
+    if not terms:
+        return None
+    return " AND ".join(f"{t}*" for t in terms)
+
 
 def _encode_cursor(value: Any, asset_id: str) -> str:
     raw = json.dumps([value, asset_id], separators=(",", ":"))
@@ -106,9 +135,20 @@ class AssetIndex:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self.fts = False
         with self._lock:
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
+            try:
+                self._conn.executescript(_FTS_SCHEMA)
+                # Repopulate from the content table so pre-existing rows are
+                # indexed (and the update/delete triggers stay consistent).
+                self._conn.execute(
+                    "INSERT INTO assets_fts(assets_fts) VALUES('rebuild')")
+                self._conn.commit()
+                self.fts = True
+            except sqlite3.OperationalError:
+                self.fts = False  # SQLite built without FTS5
 
     # ------------------------------------------------------------------ write
     def upsert(self, record: dict) -> None:
@@ -330,8 +370,15 @@ class AssetIndex:
             where.append("a.seed = ?")
             params.append(seed)
         if q:
-            where.append("a.prompt LIKE ?")
-            params.append(f"%{q}%")
+            match = _fts_query(q) if self.fts else None
+            if match:
+                where.append(
+                    "a.rowid IN (SELECT rowid FROM assets_fts "
+                    "WHERE assets_fts MATCH ?)")
+                params.append(match)
+            else:
+                where.append("a.prompt LIKE ?")
+                params.append(f"%{q}%")
         if tag:
             where.append("EXISTS (SELECT 1 FROM tags t WHERE t.asset_id=a.id AND t.tag=?)")
             params.append(tag)
@@ -366,6 +413,14 @@ class AssetIndex:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM assets WHERE deleted_at IS NOT NULL").fetchall()
+        return [self._to_dict(r) for r in rows]
+
+    def expired(self, cutoff_iso: str) -> list[dict]:
+        """Live, unpinned assets created before ``cutoff_iso``."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM assets WHERE deleted_at IS NULL AND pinned=0 "
+                "AND created_at < ?", (cutoff_iso,)).fetchall()
         return [self._to_dict(r) for r in rows]
 
     def stats(self) -> dict:

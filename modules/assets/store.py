@@ -19,7 +19,7 @@ import hashlib
 import json
 import os
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -121,6 +121,32 @@ class AssetStore:
     def sidecar_relpath(self, asset_id: str) -> Path:
         digest = self._hex(asset_id)
         return Path(digest[:2]) / digest[2:4] / f"{digest}.json"
+
+    def thumbnail_relpath(self, asset_id: str) -> Path:
+        digest = self._hex(asset_id)
+        return Path(digest[:2]) / digest[2:4] / f"{digest}.thumb.webp"
+
+    def ensure_thumbnail(self, record: Any) -> Optional[Path]:
+        """A cached 256px WebP preview for image assets (None otherwise)."""
+        kind = record["kind"] if isinstance(record, dict) else record.kind
+        asset_id = record["id"] if isinstance(record, dict) else record.id
+        if kind != "image":
+            return None
+        thumb = self.root / self.thumbnail_relpath(asset_id)
+        if thumb.is_file():
+            return thumb
+        try:
+            from PIL import Image
+
+            blob = self.abs_path(record)
+            with Image.open(blob) as image:
+                image = image.convert("RGB")
+                image.thumbnail((256, 256))
+                thumb.parent.mkdir(parents=True, exist_ok=True)
+                image.save(thumb, format="WEBP", quality=80)
+            return thumb
+        except Exception:
+            return None
 
     def abs_path(self, record: Any) -> Path:
         path = record["path"] if isinstance(record, dict) else record.path
@@ -252,23 +278,38 @@ class AssetStore:
         self.index.set_deleted(asset_id, _now())
 
     # -------------------------------------------------------------------- gc
-    def gc(self, *, dry_run: bool = True) -> list[str]:
-        """Remove soft-deleted, unpinned assets (blob, sidecar, index row)."""
+    def _purge(self, record: dict) -> None:
+        for path in (self.abs_path(record),
+                     self.root / self.sidecar_relpath(record["id"]),
+                     self.root / self.thumbnail_relpath(record["id"])):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self.index.delete(record["id"])
+
+    def gc(self, *, dry_run: bool = True,
+           older_than_days: Optional[int] = None) -> list[str]:
+        """Remove soft-deleted and (optionally) expired unpinned assets.
+
+        ``older_than_days`` adds a retention window: live assets created before
+        the cutoff are removed too. Pinned assets are never touched.
+        """
+        targets = [r for r in self.index.deleted_assets() if not r.get("pinned")]
+        if older_than_days is not None:
+            cutoff = (datetime.now(timezone.utc)
+                      - timedelta(days=older_than_days)).isoformat(timespec="seconds")
+            targets += self.index.expired(cutoff)
+
         removed: list[str] = []
-        for record in self.index.deleted_assets():
-            if record.get("pinned"):
+        seen: set[str] = set()
+        for record in targets:
+            if record["id"] in seen or record.get("pinned"):
                 continue
+            seen.add(record["id"])
             removed.append(record["id"])
-            if dry_run:
-                continue
-            blob = self.abs_path(record)
-            sidecar = self.root / self.sidecar_relpath(record["id"])
-            for path in (blob, sidecar):
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            self.index.delete(record["id"])
+            if not dry_run:
+                self._purge(record)
         return removed
 
     # --------------------------------------------------------------- rebuild
@@ -287,6 +328,56 @@ class AssetStore:
             self.index.upsert(record.to_dict())
             self.index.add_alias(record.filename, record.id, record.created_at)
             count += 1
+        return count
+
+    def export_zip(self, path: Path) -> int:
+        """Write a backup bundle: manifest + blobs, content-addressed."""
+        import zipfile
+
+        path = Path(path)
+        records = list(self.index.all_records())
+        count = 0
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("manifest.json",
+                            json.dumps(records, indent=2, sort_keys=True))
+            for record in records:
+                blob = self.abs_path(record)
+                if blob.is_file():
+                    bundle.write(blob, f"blobs/{record['path']}")
+                    count += 1
+        return count
+
+    def import_zip(self, path: Path) -> int:
+        """Ingest a bundle produced by :meth:`export_zip`, restoring metadata
+        (parameters, tags, lineage) from its manifest."""
+        import zipfile
+
+        count = 0
+        with zipfile.ZipFile(path) as bundle:
+            names = bundle.namelist()
+            manifest: dict[str, dict] = {}
+            if "manifest.json" in names:
+                for record in json.loads(bundle.read("manifest.json")):
+                    manifest[record.get("path", "")] = record
+
+            for name in names:
+                if not name.startswith("blobs/"):
+                    continue
+                rel = name[len("blobs/"):]
+                ext = Path(rel).suffix.lstrip(".").lower()
+                meta = manifest.get(rel, {})
+                self.ingest_bytes(
+                    bundle.read(name),
+                    kind=meta.get("kind") or _KIND_BY_EXT.get(ext, "image"),
+                    mime=meta.get("mime") or _MIME_BY_EXT.get(
+                        ext, "application/octet-stream"),
+                    filename=meta.get("filename") or Path(rel).name,
+                    parameters=meta.get("parameters") or {},
+                    metadata=meta.get("metadata") or {},
+                    lineage=meta.get("lineage") or (),
+                    tags=meta.get("tags") or (),
+                    source="import")
+                count += 1
         return count
 
     def import_dir(self, directory: Path, *, source: str = "import") -> int:
