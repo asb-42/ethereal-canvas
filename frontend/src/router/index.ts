@@ -7,6 +7,7 @@ import ModelsView from '../views/ModelsView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import VideoView from '../views/VideoView.vue'
+import AssetsView from '../views/AssetsView.vue'
 
 // Hash history: the SPA is served as static files by FastAPI, so no server
 // route rewriting is required (docs/plans/02-frontend-migration.md §6).
@@ -17,12 +18,7 @@ export default createRouter({
     { path: '/edit', name: 'edit', component: EditView },
     { path: '/jobs', name: 'jobs', component: JobsView },
     { path: '/models', name: 'models', component: ModelsView },
-    {
-      path: '/assets',
-      name: 'assets',
-      component: PlaceholderView,
-      props: { title: 'Assets', milestone: 'M4', detail: 'Asset library: scale, sort, find, lineage, reproduce.' },
-    },
+    { path: '/assets', name: 'assets', component: AssetsView },
     {
       path: '/components',
       name: 'components',

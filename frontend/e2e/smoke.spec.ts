@@ -31,3 +31,13 @@ test('models view shows the registry', async ({ page }) => {
   await page.goto('/#/models')
   await expect(page.getByText('Qwen-Image 2.1').first()).toBeVisible()
 })
+
+test('assets view lists a generated asset', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('textarea').first().fill('asset shelf test')
+  await page.getByTestId('generate-btn').click()
+  await expect(page.getByTestId('result-image')).toBeVisible({ timeout: 30_000 })
+  await page.goto('/#/assets')
+  await expect(page.getByTestId('assets-table')).toBeVisible()
+  await expect(page.getByText('asset shelf test').first()).toBeVisible({ timeout: 15_000 })
+})

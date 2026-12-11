@@ -1,4 +1,7 @@
 import type {
+  Asset,
+  AssetLineage,
+  AssetList,
   ImageResult,
   Job,
   Registry,
@@ -38,6 +41,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(`${res.status}: ${detail}`)
   }
   return (await res.json()) as T
+}
+
+async function objectUrl(path: string): Promise<string> {
+  const res = await fetch(path, { headers: authHeaders() })
+  if (!res.ok) throw new Error(`${res.status}: unable to load ${path}`)
+  return URL.createObjectURL(await res.blob())
+}
+
+function query(
+  params: Record<string, string | number | boolean | null | undefined>,
+): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      search.set(key, String(value))
+    }
+  }
+  const encoded = search.toString()
+  return encoded ? `?${encoded}` : ''
 }
 
 export const api = {
@@ -107,13 +129,41 @@ export const api = {
     return (await res.json()) as ImageResult
   },
 
-  // `/v1/files` requires the Bearer header, which an <img> cannot send, so the
-  // image is fetched and turned into an object URL.
-  async fileObjectUrl(name: string): Promise<string> {
-    const res = await fetch(`/v1/files/${encodeURIComponent(name)}`, { headers: authHeaders() })
-    if (!res.ok) throw new Error(`${res.status}: unable to load ${name}`)
-    return URL.createObjectURL(await res.blob())
-  },
+  // Media endpoints require the Bearer header, which <img>/<video> cannot
+  // send, so files are fetched and turned into object URLs.
+  fileObjectUrl: (name: string) => objectUrl(`/v1/files/${encodeURIComponent(name)}`),
+  assetFileObjectUrl: (id: string) =>
+    objectUrl(`/v1/assets/${encodeURIComponent(id)}/file`),
+
+  // ------------------------------------------------------------- assets
+  listAssets: (params: Record<string, string | number | boolean | undefined> = {}) =>
+    request<AssetList>(`/v1/assets${query(params)}`),
+
+  getAsset: (id: string) => request<{ asset: Asset }>(`/v1/assets/${id}`),
+
+  assetStats: () =>
+    request<{ count: number; bytes: number; kinds: Record<string, number> }>(
+      '/v1/assets/stats'),
+
+  assetLineage: (id: string) =>
+    request<AssetLineage>(`/v1/assets/${id}/lineage`),
+
+  patchAsset: (
+    id: string,
+    body: { add_tags?: string[]; remove_tags?: string[]; pinned?: boolean },
+  ) => request<{ asset: Asset }>(`/v1/assets/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+
+  deleteAsset: (id: string, hard = false) =>
+    request<{ deleted: string; hard: boolean }>(
+      `/v1/assets/${id}${query({ hard })}`, { method: 'DELETE' }),
+
+  reproduceAsset: (id: string) =>
+    request<{ job: Job; reproduced_from: string }>(
+      `/v1/assets/${id}/reproduce`, { method: 'POST' }),
 
   eventsUrl: (id: string): string => {
     const token = getToken()

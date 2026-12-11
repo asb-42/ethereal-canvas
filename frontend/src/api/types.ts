@@ -77,6 +77,39 @@ export interface Registry {
   sources: string[]
 }
 
+export interface Asset {
+  id: string
+  kind: string
+  filename: string
+  bytes: number
+  mime: string
+  created_at: string
+  width: number | null
+  height: number | null
+  duration_s: number | null
+  fps: number | null
+  sample_rate: number | null
+  channels: number | null
+  parameters: Record<string, any>
+  metadata: Record<string, any>
+  tags: string[]
+  lineage: string[]
+  pinned: boolean
+  deleted_at: string | null
+  source: string
+}
+
+export interface AssetList {
+  assets: Asset[]
+  next_cursor: string | null
+}
+
+export interface AssetLineage {
+  id: string
+  ancestors: string[][]
+  descendants: string[][]
+}
+
 export interface ImageResult {
   status: string
   filename: string

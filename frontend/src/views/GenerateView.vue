@@ -11,12 +11,17 @@ import ProgressPanel from '../components/ProgressPanel.vue'
 import { api } from '../api/client'
 import { useModelsStore } from '../stores/models'
 import { useJobsStore } from '../stores/jobs'
+import { useAssetsStore } from '../stores/assets'
 import { buildBody, defaultParameters, firstTask } from '../utils/params'
 import { useJobStream } from '../composables/useJobStream'
 
 const models = useModelsStore()
 const jobs = useJobsStore()
+const assetsStore = useAssetsStore()
 const stream = useJobStream()
+
+// Parameters carried over from the asset library ("Modify in Generate").
+const pending = ref<Record<string, unknown> | null>(null)
 
 const modelId = ref('')
 const prompt = ref('')
@@ -29,9 +34,12 @@ const model = computed(() => models.byId(modelId.value))
 const schema = computed(() => model.value?.parameters_schema ?? [])
 const busy = computed(() => stream.status.value === 'queued' || stream.status.value === 'running')
 
-watch(schema, (fields) => {
-  parameters.value = defaultParameters(fields)
-})
+function applyPending(fields: typeof schema.value): void {
+  const base = defaultParameters(fields)
+  parameters.value = pending.value ? { ...base, ...pending.value } : base
+}
+
+watch(schema, applyPending)
 
 watch(
   () => models.usable,
@@ -41,8 +49,21 @@ watch(
 )
 
 onMounted(async () => {
+  const carried = assetsStore.takePending()
+  if (carried) {
+    if (typeof carried.prompt === 'string') prompt.value = carried.prompt
+    if (typeof carried.text_encoder === 'string') encoder.value = carried.text_encoder
+    const rest = { ...carried }
+    delete rest.task
+    delete rest.prompt
+    delete rest.engine
+    delete rest.model_id
+    pending.value = rest
+    if (typeof carried.model_id === 'string') modelId.value = carried.model_id
+  }
   if (!models.loaded) await models.load()
   if (!modelId.value && models.usable.length) modelId.value = models.usable[0].id
+  applyPending(schema.value)
 })
 
 async function submit(): Promise<void> {
