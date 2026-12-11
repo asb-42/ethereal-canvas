@@ -68,7 +68,7 @@ function label(field: ParameterField): string {
         rows="2"
         autoResize
         :disabled="props.disabled"
-        @update:modelValue="(v: string) => set(field, v)"
+        @update:modelValue="(v: string | undefined) => set(field, v ?? '')"
       />
       <InputText
         v-else
@@ -76,7 +76,7 @@ function label(field: ParameterField): string {
         :modelValue="value(field) as string"
         :disabled="props.disabled"
         :placeholder="field.type"
-        @update:modelValue="(v: string) => set(field, v)"
+        @update:modelValue="(v: string | undefined) => set(field, v ?? '')"
       />
     </div>
   </div>
