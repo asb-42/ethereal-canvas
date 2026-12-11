@@ -35,6 +35,7 @@ import asyncio
 import base64
 import json
 import logging
+import mimetypes
 import os
 import time
 from pathlib import Path
@@ -137,14 +138,67 @@ _FORWARD_KEYS = (
 )
 
 
+_EXT_BY_MIME = {
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp4": "m4a",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+}
+
+
+def _run_video_job(job: Any, spec: dict, progress: Any) -> dict:
+    """Run a T2V/I2V job and persist its media payloads."""
+    import uuid
+
+    from modules.backends.video import get_video_backend
+    from modules.runtime.paths import OUTPUTS_DIR
+
+    backend = get_video_backend()
+    result = backend.run(job.task, spec, progress)
+
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = uuid.uuid4().hex[:8]
+    files: list[dict] = []
+    for index, payload in enumerate(result.files):
+        ext = _EXT_BY_MIME.get(payload.mime, "bin")
+        path = OUTPUTS_DIR / f"video_{stamp}_{index}.{ext}"
+        path.write_bytes(payload.data)
+        files.append({
+            "filename": path.name,
+            "kind": payload.kind,
+            "mime": payload.mime,
+            "metadata": payload.metadata,
+        })
+
+    video = next((f for f in files if f["kind"] == "video"), files[0])
+    audio = next((f for f in files if f["kind"] == "audio"), None)
+    return {
+        "path": str(OUTPUTS_DIR / video["filename"]),
+        "filename": video["filename"],
+        "files": files,
+        "audio_filename": audio["filename"] if audio else None,
+        "metadata": result.metadata,
+    }
+
+
 def _job_runner(job: Any, progress: Any) -> dict:
     """Blocking work for one job; runs in a worker thread.
 
-    Wraps the same :class:`BackendAdapter` the synchronous endpoints used, so
-    the queue changes *when* work runs, not *what* runs.
+    Image tasks wrap the same :class:`BackendAdapter` the synchronous endpoints
+    used, so the queue changes *when* work runs, not *what* runs. Video tasks
+    dispatch to the video backend (T2V/I2V).
     """
-    adapter = get_adapter()
+    from modules.backends.video import VIDEO_TASKS
+
     spec = job.spec
+    if job.task in VIDEO_TASKS:
+        return _run_video_job(job, spec, progress)
+
+    adapter = get_adapter()
     kwargs: dict[str, Any] = {"progress_cb": progress}
     for key in _FORWARD_KEYS:
         if spec.get(key) is not None:
@@ -385,6 +439,53 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=429, detail=str(exc))
         return {"job": job.public()}
 
+    @app.post("/v1/jobs/upload", status_code=202)
+    async def submit_job_upload(
+        spec: str = Form(...),
+        file: Optional[UploadFile] = File(default=None),
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Enqueue a job that needs a reference image (I2V, edit, compose).
+
+        The image is written to runtime/tmp and its path is passed to the
+        runner. tmp files are removed by the existing cleanup policy; an
+        asset-store upload comes with M4.
+        """
+        manager = await _ensure_manager()
+        try:
+            body = json.loads(spec)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=422, detail="spec must be JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail="spec must be a JSON object")
+
+        task = str(body.pop("task", "image_to_video"))
+        prompt = str(body.get("prompt") or "")
+        if not prompt.strip():
+            raise HTTPException(status_code=422, detail="prompt must not be empty")
+
+        from modules.backends.video import REFERENCE_TASKS
+        if task in REFERENCE_TASKS and file is None:
+            raise HTTPException(status_code=422,
+                                detail=f"{task} requires a reference image")
+
+        if file is not None:
+            from modules.runtime.paths import tmp_path
+
+            suffix = Path(file.filename or "upload.png").suffix or ".png"
+            tmp = tmp_path("job_upload", suffix.lstrip(".") or "png")
+            tmp.write_bytes(await file.read())
+            body["reference"] = str(tmp)
+            if task in ("edit", "compose"):
+                body["input_path"] = str(tmp)
+
+        priority = int(body.pop("priority", 0) or 0)
+        try:
+            job = manager.submit(body, task=task, priority=priority)
+        except QueueFull as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+        return {"job": job.public()}
+
     @app.get("/v1/jobs")
     async def list_jobs(status: Optional[str] = Query(default=None),
                         _: None = Depends(require_token)) -> dict:
@@ -564,7 +665,8 @@ def create_app() -> FastAPI:
         path = _outputs_dir() / filename
         if not path.is_file():
             raise HTTPException(status_code=404, detail="file not found")
-        return FileResponse(path, media_type="image/png", filename=filename)
+        media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        return FileResponse(path, media_type=media_type, filename=filename)
 
     # Serve the built SPA when it is present. frontend/dist is committed, so a
     # checkout has a UI without Node. Mounted last, at "/", so it never shadows

@@ -137,3 +137,21 @@ def test_jobs_unknown_job_is_404():
 def test_jobs_list_rejects_bad_status_filter():
     r = client.get("/v1/jobs?status=bogus", headers=AUTH)
     assert r.status_code == 422
+
+
+def test_video_job_with_stub_engine(monkeypatch):
+    monkeypatch.setenv("EC_ENGINE", "stub")
+    r = client.post(
+        "/v1/jobs",
+        headers=AUTH,
+        json={"task": "text_to_video", "prompt": "a paper boat", "duration_s": 1, "seed": 1},
+    )
+    assert r.status_code == 202, r.text
+    job = _wait_job(r.json()["job"]["id"])
+    assert job["status"] == "done", job
+    files = job["result"]["files"]
+    video = next(f for f in files if f["kind"] == "video")
+    assert video["mime"] == "video/mp4"
+    download = client.get(f"/v1/files/{video['filename']}", headers=AUTH)
+    assert download.status_code == 200
+    assert download.headers["content-type"].startswith("video/mp4")
