@@ -172,7 +172,7 @@ class PipelineMonitor:
 
 
 class UIStatusLogger:
-    """Simple UI status logger for Gradio integration."""
+    """Simple status logger used by backends for UI/SSE status messages."""
     
     def __init__(self):
         self.status_messages = []

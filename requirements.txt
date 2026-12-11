@@ -11,8 +11,12 @@ accelerate
 safetensors
 huggingface_hub
 
-# UI
-gradio
+# UI: the interface is the committed Vue build (frontend/dist), served by the
+# API below. No Gradio and no Node.js are needed to run it; Node is only
+# required to rebuild the frontend (see frontend/README.md).
+fastapi
+uvicorn
+python-multipart
 
 # Imaging
 pillow

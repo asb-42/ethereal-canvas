@@ -1,7 +1,8 @@
 """Programmatic HTTP API for Ethereal Canvas (AI/agentic users).
 
-Wraps the same :class:`BackendAdapter` the Gradio UI uses, so
-text-to-image generation and image editing are available headless::
+Serves both the application's own Vue UI (``frontend/dist``, mounted at ``/``)
+and a headless REST/SSE API. It wraps the same :class:`BackendAdapter` the app
+uses, so generation and editing are available programmatically::
 
     EC_API_TOKEN=secret EC_PYTHON=.venv-qi21/bin/python ./scripts/run_api.sh
     curl -H "Authorization: Bearer secret" http://127.0.0.1:7861/health
@@ -1027,7 +1028,7 @@ def create_app() -> FastAPI:
         app.mount("/", StaticFiles(directory=str(dist), html=True), name="ui")
         log.info("serving frontend from %s", dist)
     else:
-        log.info("frontend/dist absent; API only (Gradio UI remains via scripts/run.sh)")
+        log.info("frontend/dist absent; API only (build it with scripts/frontend.sh)")
 
     return app
 

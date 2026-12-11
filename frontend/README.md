@@ -55,5 +55,5 @@ new UI (docs/plans/02-frontend-migration.md §4.1).
 
 FastAPI mounts `frontend/dist` at `/` when the directory exists
 (`modules/api/server.py`). Hash-based routing is used, so no server rewrite is
-needed. If `frontend/dist` is absent, the API still runs and the Gradio UI
-(`scripts/run.sh`) remains available.
+needed. If `frontend/dist` is absent, the server runs API-only; build it with
+`./scripts/frontend.sh build`.

@@ -8,7 +8,7 @@
 # Env:
 #   EC_API_TOKEN  Bearer token the API requires (empty = open, warns at startup)
 #   EC_API_HOST   bind address (default 127.0.0.1; use 0.0.0.0 only with a token)
-#   EC_API_PORT   port (default 7861, so the Gradio UI on 7860 is untouched)
+#   EC_API_PORT   port (default 7861, so the main app on 7860 is untouched)
 #   EC_PYTHON     interpreter (default .venv-qi21, same weights env as run.sh)
 set -eu pipefail
 

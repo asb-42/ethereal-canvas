@@ -65,6 +65,13 @@ def test_health_requires_token():
     assert r.json()["status"] == "ok"
 
 
+def test_spa_is_served_when_built():
+    # frontend/dist is committed, so the app is mounted at "/".
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers.get("content-type", "")
+
+
 def test_generate_and_download():
     r = client.post(
         "/v1/generate",

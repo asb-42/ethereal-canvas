@@ -2,9 +2,9 @@
 # Start the Ethereal Canvas UI.
 #
 # Delegates to launch_ethereal_canvas.py, the single source of truth for
-# startup: it fixes up sys.path, verifies dependencies, checks the port (with
-# a fallback range) and calls modules.ui_gradio.launch_ui with its real
-# signature (server_name, server_port, share).
+# startup: it fixes up sys.path, verifies the API dependencies, checks the port
+# (with a fallback range) and runs the FastAPI app, which serves both the REST/
+# SSE API and the committed Vue UI (frontend/dist) on one port.
 #
 # Usage:
 #   ./scripts/run.sh                 # port from $PORT, config/server_config.yaml, else 7860

@@ -12,7 +12,7 @@ via `GET /v1/files/{name}`. Full human guide: `docs/api.md`.
 ## Base + auth
 
 - Base URL: `http://127.0.0.1:7861` (defaults; `EC_API_HOST`/`EC_API_PORT`).
-  The Gradio UI lives separately on `:7860`.
+  The main app (Vue UI + API) runs on `:7860`; this API is the headless port.
 - Auth: `Authorization: Bearer $EC_API_TOKEN` on every call. `401` = missing
   or wrong token. If the server runs without `EC_API_TOKEN`, calls are open.
 - Timeouts: first call loads weights (~4 min), then 512px ~13s, 1024px ~1min,
