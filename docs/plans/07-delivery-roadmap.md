@@ -4,6 +4,18 @@ This is the execution plan for `01`–`06`. Every milestone is a set of small,
 atomic commits (per `docs/OPENCODE_RULES.md`), each leaving the application
 runnable. The current Gradio UI and `BackendAdapter` keep working until M6.
 
+## Implementation status (living)
+
+| Milestone | Status |
+|---|---|
+| M0 Foundations | ✅ registry, engine protocol/hardware, composition, tests |
+| M1 Control plane | ✅ queued jobs, SSE, cancel/retry, sugar endpoints |
+| M2 Frontend (image) | 🟡 core done (Vue SPA, schema forms, Generate/Edit/Jobs/Models, `dist` committed, FastAPI serves it); Playwright E2E + OpenAPI drift check pending |
+| M3 Video first-class | 🟡 scaffolded: T2V/I2V job path, VideoView, audio, frame export, stub clip; real H3 blocked on S1/S6 (`m3-video-spikes.md`) |
+| M4 Asset library | ⬜ planned |
+| M5 Components & extensibility | ⬜ planned |
+| M6 TensorFold discovery + retire Gradio | ⬜ planned |
+
 ## 1. Workstreams
 
 | WS | Name | Owner surface | Primary documents |

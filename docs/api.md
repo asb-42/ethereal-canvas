@@ -25,12 +25,13 @@ the port leaves localhost. Interactive docs at `/docs` (OpenAPI at
 | POST | `/v1/generate` | Bearer | text-to-image (blocking sugar over the job queue) |
 | POST | `/v1/edit` | Bearer | image edit (multipart `image` + `prompt`) |
 | POST | `/v1/jobs` | Bearer | enqueue a job, returns `202` immediately |
+| POST | `/v1/jobs/upload` | Bearer | enqueue a job that needs a reference image (I2V/edit/compose); multipart `spec` JSON + optional `file` |
 | GET | `/v1/jobs` | Bearer | list jobs (`?status=queued|running|done|failed|cancelled`) |
 | GET | `/v1/jobs/{id}` | Bearer | one job's state and result |
 | GET | `/v1/jobs/{id}/events` | Bearer* | **SSE** stream: `snapshot`, `started`, `progress`, `done`, `error`, `cancelled` |
 | POST | `/v1/jobs/{id}/cancel` | Bearer | cancel (queued: immediate; running: best-effort) |
 | POST | `/v1/jobs/{id}/retry` | Bearer | re-enqueue the same spec as a new job |
-| GET | `/v1/files/{name}` | Bearer | download a generated PNG |
+| GET | `/v1/files/{name}` | Bearer | download a generated file (image, video or audio; type from suffix) |
 
 \* SSE cannot send an `Authorization` header from a browser `EventSource`, so
 `/v1/jobs/{id}/events` also accepts `?token=<token>`.
@@ -54,6 +55,25 @@ One job runs at a time (a single resident pipeline); submissions queue in
 FIFO order (lower `priority` first). The blocking `/v1/generate` and
 `/v1/edit` are implemented on top of this queue, so their behaviour is
 unchanged.
+
+### Video (T2V / I2V)
+
+```bash
+# text-to-video (MiniMax H3 when installed; EC_ENGINE=stub for a test clip)
+curl -H "Authorization: Bearer $T" -X POST $B/v1/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"task":"text_to_video","prompt":"a paper boat drifting downstream","duration_s":5,"seed":7}'
+
+# image-to-video: multipart spec + start image
+curl -H "Authorization: Bearer $T" -X POST $B/v1/jobs/upload \
+  -F 'spec={"task":"image_to_video","prompt":"slow dolly in","duration_s":5}' \
+  -F file=@start.png
+```
+
+The `done` event's `result.files` lists `{filename, kind, mime}` for the video
+and any generated audio; fetch each via `/v1/files/{filename}`. Without an H3
+runtime a video job fails loudly with an actionable message; `EC_ENGINE=stub`
+produces a deterministic test clip (and silent audio) for UI/E2E work.
 
 ## Examples
 
