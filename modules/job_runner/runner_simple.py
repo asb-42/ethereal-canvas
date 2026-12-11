@@ -47,7 +47,17 @@ def execute_task(task_type, prompt_text=None, seed=None, input_path=None, mask_p
     
     if task_type not in SUPPORTED_TASKS:
         raise ValueError(f"Unsupported task: {task_type}")
-    
+
+    # Fail fast on invalid input, before any backend or weights are touched
+    # (docs/data_flow.md §4.2: errors propagate immediately, no retries).
+    if not prompt_text or not str(prompt_text).strip():
+        raise ValueError("prompt must not be empty")
+    if task_type == "edit":
+        if not input_path:
+            raise ValueError("edit task requires input_path")
+        if not Path(str(input_path)).is_file():
+            raise FileNotFoundError(f"input image not found: {input_path}")
+
     log_simple(f"Executing {task_type} task")
     
     try:

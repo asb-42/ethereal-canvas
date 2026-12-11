@@ -13,8 +13,12 @@ pathlib.Path(_TMP_STORE).unlink(missing_ok=True)
 os.environ["EC_MODEL_LICENSE_FILE"] = _TMP_STORE
 os.environ.pop("EC_MODEL_LICENSE_ACCEPTED", None)
 
+import pytest
 from PIL import Image
-import diffusers
+
+# This suite needs the pinned diffusers/torch stack; skip cleanly without it.
+diffusers = pytest.importorskip("diffusers")
+
 from modules.runtime import model_access, paths
 from modules.runtime.paths import is_qwen_image_21
 
