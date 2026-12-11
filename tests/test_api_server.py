@@ -6,10 +6,13 @@ so these run anywhere without weights or a GPU.
 
 import io
 import os
+import tempfile
 
 import pytest
 
 os.environ["EC_API_TOKEN"] = "test-secret"
+# Keep the asset library out of the operator's real runtime/assets directory.
+os.environ.setdefault("EC_ASSET_ROOT", tempfile.mkdtemp(prefix="ec-assets-"))
 
 # FastAPI is an optional runtime dependency; skip rather than error when the
 # environment does not carry it.
@@ -41,8 +44,17 @@ class _StubAdapter:
 
 
 srv._adapter = _StubAdapter()
-client = TestClient(srv.app)
+# A persistent TestClient (context-managed) runs the app lifespan and keeps a
+# single event loop for the whole module, so the job-queue worker survives
+# across requests. Without it, each request gets its own loop and queued jobs
+# never finish.
+_client_ctx = TestClient(srv.app)
+client = _client_ctx.__enter__()
 AUTH = {"Authorization": "Bearer test-secret"}
+
+
+def teardown_module(module):  # noqa: ANN001  (pytest hook)
+    _client_ctx.__exit__(None, None, None)
 
 
 def test_health_requires_token():
@@ -137,6 +149,62 @@ def test_jobs_unknown_job_is_404():
 def test_jobs_list_rejects_bad_status_filter():
     r = client.get("/v1/jobs?status=bogus", headers=AUTH)
     assert r.status_code == 422
+
+
+def test_assets_upload_list_patch_delete():
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "purple").save(buf, format="PNG")
+    buf.seek(0)
+    r = client.post("/v1/assets", headers=AUTH,
+                    files={"file": ("purple.png", buf, "image/png")})
+    assert r.status_code == 201, r.text
+    asset = r.json()["asset"]
+    aid = asset["id"]
+    assert asset["kind"] == "image"
+
+    listing = client.get("/v1/assets?kind=image", headers=AUTH).json()
+    assert any(a["id"] == aid for a in listing["assets"])
+
+    patched = client.patch(
+        f"/v1/assets/{aid}", headers=AUTH,
+        json={"add_tags": ["purple"], "pinned": True}).json()["asset"]
+    assert "purple" in patched["tags"]
+    tagged = client.get("/v1/assets?tag=purple", headers=AUTH).json()["assets"]
+    assert [a["id"] for a in tagged] == [aid]
+
+    assert client.get(f"/v1/assets/{aid}/lineage", headers=AUTH).json()["ancestors"] == []
+    assert client.get(f"/v1/assets/{aid}/file", headers=AUTH).status_code == 200
+
+    assert client.delete(f"/v1/assets/{aid}", headers=AUTH).status_code == 200
+    remaining = client.get("/v1/assets", headers=AUTH).json()["assets"]
+    assert all(a["id"] != aid for a in remaining)
+
+
+def test_asset_reproduce_records_lineage(monkeypatch):
+    monkeypatch.setenv("EC_ENGINE", "stub")
+    r = client.post("/v1/jobs", headers=AUTH,
+                    json={"task": "text_to_image", "prompt": "repro me", "seed": 11})
+    job = _wait_job(r.json()["job"]["id"])
+    aid = job["result"]["asset_id"]
+    assert aid
+
+    params = client.get(f"/v1/assets/{aid}/parameters", headers=AUTH).json()
+    assert params["parameters"]["prompt"] == "repro me"
+
+    rep = client.post(f"/v1/assets/{aid}/reproduce", headers=AUTH)
+    assert rep.status_code == 202, rep.text
+    assert rep.json()["reproduced_from"] == aid
+    child = _wait_job(rep.json()["job"]["id"])
+    assert child["status"] == "done"
+    # Deterministic reproduce + content addressing: the same prompt/seed yields
+    # identical bytes, so it dedupes to the same asset (no duplicate blob).
+    assert child["result"]["asset_id"] == aid
+
+    # A *different* generation gets a distinct asset and recordable lineage.
+    r2 = client.post("/v1/jobs", headers=AUTH,
+                     json={"task": "text_to_image", "prompt": "different scene", "seed": 99})
+    other = _wait_job(r2.json()["job"]["id"])
+    assert other["result"]["asset_id"] != aid
 
 
 def test_video_job_with_stub_engine(monkeypatch):

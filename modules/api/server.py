@@ -129,6 +129,24 @@ def reset_adapter_for_tests() -> None:
     _adapter = None
 
 
+_asset_store: Any = None
+
+
+def get_asset_store() -> Any:
+    """The shared asset library (content-addressed store + index)."""
+    global _asset_store
+    if _asset_store is None:
+        from modules.assets.store import default_store
+        _asset_store = default_store()
+    return _asset_store
+
+
+def reset_asset_store_for_tests() -> None:
+    """Drop the cached asset store (tests only)."""
+    global _asset_store
+    _asset_store = None
+
+
 # ---------------------------------------------------------------- job queue
 
 #: Spec keys forwarded verbatim to the adapter, when present.
@@ -136,6 +154,16 @@ _FORWARD_KEYS = (
     "text_encoder", "width", "height", "negative_prompt", "num_steps",
     "seed", "output_resolution", "prompt_rewrite",
 )
+
+#: Parameters that may be replayed when reproducing an asset.
+_REPRO_KEYS = frozenset((*_FORWARD_KEYS, "duration_s", "fps"))
+
+#: File suffix -> asset kind, for direct uploads.
+_KIND_BY_SUFFIX = {
+    "png": "image", "jpg": "image", "jpeg": "image", "webp": "image",
+    "mp4": "video", "webm": "video",
+    "wav": "audio", "mp3": "audio", "m4a": "audio",
+}
 
 
 _EXT_BY_MIME = {
@@ -151,49 +179,64 @@ _EXT_BY_MIME = {
 
 
 def _run_video_job(job: Any, spec: dict, progress: Any) -> dict:
-    """Run a T2V/I2V job and persist its media payloads."""
-    import uuid
-
+    """Run a T2V/I2V job and ingest its media into the asset library."""
     from modules.backends.video import get_video_backend
-    from modules.runtime.paths import OUTPUTS_DIR
 
     backend = get_video_backend()
     result = backend.run(job.task, spec, progress)
+    engine = str(result.metadata.get("engine") or backend.key)
+    store = get_asset_store()
 
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = uuid.uuid4().hex[:8]
+    records: list[tuple[Any, Any]] = []
     files: list[dict] = []
-    for index, payload in enumerate(result.files):
-        ext = _EXT_BY_MIME.get(payload.mime, "bin")
-        path = OUTPUTS_DIR / f"video_{stamp}_{index}.{ext}"
-        path.write_bytes(payload.data)
+    for payload in result.files:
+        record = store.ingest_bytes(
+            payload.data, kind=payload.kind, mime=payload.mime,
+            parameters=_job_parameters(job, engine=engine),
+            metadata=payload.metadata, lineage=spec.get("lineage") or (),
+            source=f"job:{job.id}")
+        records.append((payload, record))
         files.append({
-            "filename": path.name,
-            "kind": payload.kind,
-            "mime": payload.mime,
+            "filename": record.filename,
+            "kind": record.kind,
+            "mime": record.mime,
+            "asset_id": record.id,
             "metadata": payload.metadata,
         })
 
-    video = next((f for f in files if f["kind"] == "video"), files[0])
-    audio = next((f for f in files if f["kind"] == "audio"), None)
+    video = next((r for p, r in records if p.kind == "video"), records[0][1])
+    audio = next((r for p, r in records if p.kind == "audio"), None)
     return {
-        "path": str(OUTPUTS_DIR / video["filename"]),
-        "filename": video["filename"],
+        "path": str(store.abs_path(video)),
+        "filename": video.filename,
+        "asset_id": video.id,
         "files": files,
-        "audio_filename": audio["filename"] if audio else None,
+        "audio_filename": audio.filename if audio else None,
         "metadata": result.metadata,
     }
 
 
+def _job_parameters(job: Any, *, engine: str,
+                    model_id: Optional[str] = None) -> dict:
+    """The reproducibility set stored with an asset (docs/plans/05 §4)."""
+    spec = job.spec
+    params: dict[str, Any] = {"task": job.task, "engine": engine}
+    if spec.get("prompt") is not None:
+        params["prompt"] = spec.get("prompt")
+    for key in (*_FORWARD_KEYS, "duration_s", "fps"):
+        if spec.get(key) is not None:
+            params[key] = spec.get(key)
+    if model_id:
+        params["model_id"] = model_id
+    return params
+
+
 def _run_stub_image_job(job: Any, spec: dict, progress: Any) -> dict:
     """Deterministic image output for E2E/tests (EC_ENGINE=stub only)."""
-    import uuid
-
     from modules.engine.protocol import LoadedModel, RunRequest
     from modules.engine.stub import StubEngine
-    from modules.runtime.paths import OUTPUTS_DIR
 
-    engine = StubEngine()
+    stubs = StubEngine()
     request = RunRequest(
         task=job.task,
         prompt=str(spec.get("prompt") or ""),
@@ -201,18 +244,21 @@ def _run_stub_image_job(job: Any, spec: dict, progress: Any) -> dict:
         parameters={k: v for k, v in spec.items()
                     if k not in ("prompt", "text_encoder", "prompt_rewrite")},
     )
-    result = engine.run(
+    result = stubs.run(
         LoadedModel(engine="stub", model_id="stub"), request, progress=progress)
     payload = result.assets[0]
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    ext = _EXT_BY_MIME.get(payload.mime, "bin")
-    path = OUTPUTS_DIR / f"stub_{uuid.uuid4().hex[:8]}.{ext}"
-    path.write_bytes(payload.data)
+    store = get_asset_store()
+    record = store.ingest_bytes(
+        payload.data, kind=payload.kind, mime=payload.mime,
+        parameters=_job_parameters(job, engine="stub"),
+        metadata=payload.metadata, lineage=spec.get("lineage") or (),
+        source=f"job:{job.id}")
     return {
-        "path": str(path),
-        "filename": path.name,
-        "files": [{"filename": path.name, "kind": payload.kind,
-                   "mime": payload.mime}],
+        "path": str(store.abs_path(record)),
+        "filename": record.filename,
+        "asset_id": record.id,
+        "files": [{"filename": record.filename, "kind": record.kind,
+                   "mime": record.mime, "asset_id": record.id}],
         "metadata": result.provenance,
     }
 
@@ -247,7 +293,21 @@ def _job_runner(job: Any, progress: Any) -> dict:
         out = adapter.inpaint(spec["image"], spec["mask"], spec["prompt"])
     else:
         out = adapter.generate(spec["prompt"], **kwargs)
-    return {"path": str(out), "filename": Path(str(out)).name}
+
+    store = get_asset_store()
+    model_id = getattr(
+        adapter, "edit_model" if job.task in ("edit", "compose") else "t2i_model", None)
+    record = store.ingest_file(
+        Path(str(out)), kind="image",
+        parameters=_job_parameters(job, engine="diffusers", model_id=model_id),
+        lineage=spec.get("lineage") or (), source=f"job:{job.id}")
+    return {
+        "path": str(out),
+        "filename": record.filename,
+        "asset_id": record.id,
+        "files": [{"filename": record.filename, "kind": record.kind,
+                   "mime": record.mime, "asset_id": record.id}],
+    }
 
 
 async def _ensure_manager() -> JobManager:
@@ -326,6 +386,13 @@ class ImageResult(BaseModel):
     model: Optional[str] = None
     elapsed_s: float
     image_base64: Optional[str] = None
+    asset_id: Optional[str] = None
+
+
+class AssetPatch(BaseModel):
+    add_tags: list[str] = Field(default_factory=list)
+    remove_tags: list[str] = Field(default_factory=list)
+    pinned: Optional[bool] = None
 
 
 # ---------------------------------------------------------------- helpers
@@ -341,6 +408,8 @@ def _file_payload(
     model: Optional[str],
     elapsed_s: float,
     inline: bool,
+    filename: Optional[str] = None,
+    asset_id: Optional[str] = None,
 ) -> ImageResult:
     path = Path(image_path)
     if not path.is_file():
@@ -348,9 +417,10 @@ def _file_payload(
     b64: Optional[str] = None
     if inline:
         b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+    name = filename or path.name
     return ImageResult(
-        filename=path.name,
-        download_url=f"/v1/files/{path.name}",
+        filename=name,
+        download_url=f"/v1/files/{name}",
         prompt=prompt,
         seed=seed,
         width=width,
@@ -358,6 +428,7 @@ def _file_payload(
         model=model,
         elapsed_s=round(elapsed_s, 2),
         image_base64=b64,
+        asset_id=asset_id,
     )
 
 
@@ -631,6 +702,8 @@ def create_app() -> FastAPI:
             model=getattr(adapter, "t2i_model", None),
             elapsed_s=elapsed,
             inline=inline,
+            filename=job.result.get("filename"),
+            asset_id=job.result.get("asset_id"),
         )
 
     @app.post("/v1/edit", response_model=ImageResult)
@@ -694,17 +767,169 @@ def create_app() -> FastAPI:
             model=getattr(adapter, "edit_model", None),
             elapsed_s=elapsed,
             inline=inline,
+            filename=job.result.get("filename"),
+            asset_id=job.result.get("asset_id"),
         )
 
     @app.get("/v1/files/{filename}")
     async def files(filename: str, _: None = Depends(require_token)) -> FileResponse:
         if not filename or "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="invalid filename")
+        # Prefer the asset library (content-addressed, deduped); fall back to
+        # the legacy flat outputs directory.
+        store = get_asset_store()
+        record = store.find_by_filename(filename)
+        if record:
+            path = store.abs_path(record)
+            if path.is_file():
+                media_type = (record.get("mime")
+                              or mimetypes.guess_type(filename)[0]
+                              or "application/octet-stream")
+                return FileResponse(path, media_type=media_type, filename=filename)
         path = _outputs_dir() / filename
         if not path.is_file():
             raise HTTPException(status_code=404, detail="file not found")
         media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         return FileResponse(path, media_type=media_type, filename=filename)
+
+    # --------------------------------------------------------------- assets
+    @app.get("/v1/assets/stats")
+    async def asset_stats(_: None = Depends(require_token)) -> dict:
+        return get_asset_store().stats()
+
+    @app.get("/v1/assets")
+    async def list_assets(
+        q: Optional[str] = Query(default=None),
+        kind: Optional[str] = Query(default=None),
+        model_id: Optional[str] = Query(default=None),
+        tag: Optional[str] = Query(default=None),
+        seed: Optional[int] = Query(default=None),
+        sort: str = Query(default="created_at:desc"),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: Optional[str] = Query(default=None),
+        include_deleted: bool = Query(default=False),
+        _: None = Depends(require_token),
+    ) -> dict:
+        records, next_cursor = get_asset_store().list(
+            q=q, kind=kind, model_id=model_id, tag=tag, seed=seed, sort=sort,
+            limit=limit, cursor=cursor, include_deleted=include_deleted)
+        return {"assets": records, "next_cursor": next_cursor}
+
+    @app.post("/v1/assets", status_code=201)
+    async def upload_asset(
+        file: UploadFile = File(...),
+        kind: Optional[str] = Form(default=None),
+        _: None = Depends(require_token),
+    ) -> dict:
+        data = await file.read()
+        name = file.filename or "upload.png"
+        suffix = Path(name).suffix.lstrip(".").lower()
+        resolved_kind = kind or _KIND_BY_SUFFIX.get(suffix, "upload")
+        mime = (file.content_type
+                or mimetypes.guess_type(name)[0]
+                or "application/octet-stream")
+        record = get_asset_store().ingest_bytes(
+            data, kind=resolved_kind, mime=mime, filename=name, source="upload")
+        return {"asset": record.to_dict()}
+
+    @app.get("/v1/assets/{asset_id}")
+    async def get_asset(asset_id: str, _: None = Depends(require_token)) -> dict:
+        record = get_asset_store().get(asset_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="asset not found")
+        return {"asset": record}
+
+    @app.get("/v1/assets/{asset_id}/file")
+    async def asset_file(asset_id: str,
+                         _: None = Depends(require_token)) -> FileResponse:
+        store = get_asset_store()
+        record = store.get(asset_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="asset not found")
+        path = store.abs_path(record)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="asset blob missing")
+        return FileResponse(path,
+                            media_type=record.get("mime") or "application/octet-stream",
+                            filename=record["filename"])
+
+    @app.get("/v1/assets/{asset_id}/parameters")
+    async def asset_parameters(asset_id: str,
+                               _: None = Depends(require_token)) -> dict:
+        record = get_asset_store().get(asset_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="asset not found")
+        return {
+            "parameters": record["parameters"],
+            "reproducible": bool(record["parameters"].get("prompt")),
+        }
+
+    @app.get("/v1/assets/{asset_id}/lineage")
+    async def asset_lineage(asset_id: str,
+                            _: None = Depends(require_token)) -> dict:
+        store = get_asset_store()
+        if not store.get(asset_id):
+            raise HTTPException(status_code=404, detail="asset not found")
+        return store.lineage(asset_id)
+
+    @app.post("/v1/assets/{asset_id}/reproduce", status_code=202)
+    async def reproduce_asset(asset_id: str,
+                              _: None = Depends(require_token)) -> dict:
+        store = get_asset_store()
+        record = store.get(asset_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="asset not found")
+        params = dict(record["parameters"])
+        prompt = str(params.pop("prompt", "") or "")
+        if not prompt:
+            raise HTTPException(status_code=422,
+                                detail="asset has no prompt to reproduce")
+        task = str(params.pop("task", "text_to_image"))
+        spec = {k: v for k, v in params.items() if k in _REPRO_KEYS}
+        spec["prompt"] = prompt
+        spec["lineage"] = [asset_id]
+        manager = await _ensure_manager()
+        try:
+            job = manager.submit(spec, task=task)
+        except QueueFull as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+        return {"job": job.public(), "reproduced_from": asset_id}
+
+    @app.patch("/v1/assets/{asset_id}")
+    async def patch_asset(asset_id: str, patch: AssetPatch,
+                          _: None = Depends(require_token)) -> dict:
+        store = get_asset_store()
+        if not store.get(asset_id):
+            raise HTTPException(status_code=404, detail="asset not found")
+        for tag in patch.add_tags:
+            store.add_tag(asset_id, tag)
+        for tag in patch.remove_tags:
+            store.remove_tag(asset_id, tag)
+        if patch.pinned is not None:
+            store.set_pinned(asset_id, patch.pinned)
+        return {"asset": store.get(asset_id)}
+
+    @app.delete("/v1/assets/{asset_id}")
+    async def delete_asset(asset_id: str, hard: bool = Query(default=False),
+                           _: None = Depends(require_token)) -> dict:
+        store = get_asset_store()
+        record = store.get(asset_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="asset not found")
+        if hard:
+            if record.get("pinned"):
+                raise HTTPException(status_code=409, detail="asset is pinned")
+            blob = store.abs_path(record)
+            sidecar = store.root / store.sidecar_relpath(asset_id)
+            for path in (blob, sidecar):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            store.index.delete(asset_id)
+        else:
+            store.soft_delete(asset_id)
+        return {"deleted": asset_id, "hard": hard}
 
     # Serve the built SPA when it is present. frontend/dist is committed, so a
     # checkout has a UI without Node. Mounted last, at "/", so it never shadows
