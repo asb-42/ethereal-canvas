@@ -139,7 +139,10 @@ curl -H "Authorization: Bearer $T" -X POST $B/v1/edit \
 - One job at a time (single resident pipeline); concurrent callers queue.
 - `/v1/jobs` fields match `/v1/generate`: `task`, `prompt`, `negative_prompt`,
   `seed`, `width`+`height` (pairs, divisible by 32), `text_encoder`,
-  `prompt_rewrite`, `num_steps`, `output_resolution`, `priority`.
+  `prompt_rewrite`, `num_steps`, `output_resolution`, `priority`, plus
+  `model` (registry id, recorded in provenance) and `components`
+  (`[{id, weight?, order?}]` — validated against the registry before the job
+  is queued).
 - `GET /v1/models` returns `registry` (models/components with capability and
   availability) alongside the legacy `loaded` model names.
 - First call loads weights (~4 min), then stays resident like the UI.

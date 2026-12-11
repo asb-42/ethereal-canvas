@@ -207,6 +207,58 @@ def test_asset_reproduce_records_lineage(monkeypatch):
     assert other["result"]["asset_id"] != aid
 
 
+def test_job_with_component_stack_records_provenance(monkeypatch):
+    monkeypatch.setenv("EC_ENGINE", "stub")
+    from modules.registry import store as registry_store
+
+    registry_store.reset_default_registry()  # pick up the stub-gated demo entries
+    body = {
+        "task": "text_to_image",
+        "model": "ethereal/ethereal-demo",
+        "prompt": "component stack",
+        "seed": 5,
+        "components": [
+            {"id": "ethereal/demo-lora-a", "weight": 0.9, "order": 0},
+            {"id": "ethereal/demo-lora-b", "weight": 1.1, "order": 1},
+            {"id": "ethereal/demo-vae", "order": 2},
+            {"id": "ethereal/demo-refiner", "order": 3},
+        ],
+    }
+    r = client.post("/v1/jobs", headers=AUTH, json=body)
+    assert r.status_code == 202, r.text
+    job = _wait_job(r.json()["job"]["id"])
+    assert job["status"] == "done", job
+    aid = job["result"]["asset_id"]
+    params = client.get(f"/v1/assets/{aid}/parameters", headers=AUTH).json()["parameters"]
+    assert params["model_id"] == "ethereal/ethereal-demo"
+    assert [c["id"] for c in params["components"]] == [
+        "ethereal/demo-lora-a", "ethereal/demo-lora-b",
+        "ethereal/demo-vae", "ethereal/demo-refiner",
+    ]
+    # the stack is replayed on reproduce
+    rep = client.post(f"/v1/assets/{aid}/reproduce", headers=AUTH)
+    assert rep.status_code == 202, rep.text
+    child = _wait_job(rep.json()["job"]["id"])
+    child_params = client.get(
+        f"/v1/assets/{child['result']['asset_id']}/parameters", headers=AUTH
+    ).json()["parameters"]
+    assert [c["id"] for c in child_params["components"]] == [
+        "ethereal/demo-lora-a", "ethereal/demo-lora-b",
+        "ethereal/demo-vae", "ethereal/demo-refiner",
+    ]
+
+
+def test_unknown_component_is_rejected(monkeypatch):
+    monkeypatch.setenv("EC_ENGINE", "stub")
+    from modules.registry import store as registry_store
+
+    registry_store.reset_default_registry()
+    r = client.post("/v1/jobs", headers=AUTH, json={
+        "task": "text_to_image", "prompt": "x",
+        "components": [{"id": "ethereal/nope"}]})
+    assert r.status_code == 422, r.text
+
+
 def test_video_job_with_stub_engine(monkeypatch):
     monkeypatch.setenv("EC_ENGINE", "stub")
     r = client.post(

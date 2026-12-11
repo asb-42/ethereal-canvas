@@ -156,7 +156,8 @@ _FORWARD_KEYS = (
 )
 
 #: Parameters that may be replayed when reproducing an asset.
-_REPRO_KEYS = frozenset((*_FORWARD_KEYS, "duration_s", "fps"))
+_REPRO_KEYS = frozenset(
+    (*_FORWARD_KEYS, "duration_s", "fps", "model", "components"))
 
 #: File suffix -> asset kind, for direct uploads.
 _KIND_BY_SUFFIX = {
@@ -221,14 +222,38 @@ def _job_parameters(job: Any, *, engine: str,
     """The reproducibility set stored with an asset (docs/plans/05 §4)."""
     spec = job.spec
     params: dict[str, Any] = {"task": job.task, "engine": engine}
+    model = spec.get("model") or model_id
+    if model:
+        params["model_id"] = model
     if spec.get("prompt") is not None:
         params["prompt"] = spec.get("prompt")
     for key in (*_FORWARD_KEYS, "duration_s", "fps"):
         if spec.get(key) is not None:
             params[key] = spec.get(key)
-    if model_id:
-        params["model_id"] = model_id
+    if spec.get("components"):
+        params["components"] = spec["components"]
     return params
+
+
+def _validate_job_components(spec: dict) -> None:
+    """Validate a spec's component stack against the registry (fail fast)."""
+    components = spec.get("components") or []
+    if not components:
+        return
+    from modules.composition.spec import AppliedComponent, validate_components
+    from modules.registry import default_registry
+
+    registry = default_registry()
+    base_family: Optional[str] = None
+    if spec.get("model"):
+        try:
+            base_family = registry.get_model(spec["model"]).family
+        except Exception:
+            base_family = None
+    applied = [AppliedComponent.from_dict(c) for c in components]
+    errors = validate_components(applied, registry, base_family=base_family)
+    if errors:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
 
 
 def _run_stub_image_job(job: Any, spec: dict, progress: Any) -> dict:
@@ -352,10 +377,21 @@ class GenerateRequest(BaseModel):
                 raise ValueError(f"dimension {dim} must be divisible by 32")
 
 
+class ComponentInput(BaseModel):
+    """One component in a composition stack (LoRA/VAE/refiner/encoder)."""
+
+    id: str
+    weight: Optional[float] = None
+    order: int = 0
+    enabled: bool = True
+
+
 class JobRequest(BaseModel):
     """Body for ``POST /v1/jobs`` (the queued, non-blocking path)."""
 
     task: str = Field(default="text_to_image")
+    model: Optional[str] = None
+    components: list[ComponentInput] = Field(default_factory=list)
     prompt: str = Field(min_length=1, max_length=4000)
     negative_prompt: Optional[str] = Field(default=None, max_length=2000)
     seed: Optional[int] = Field(default=None, ge=0)
@@ -542,6 +578,11 @@ def create_app() -> FastAPI:
             spec["seed"] = int(req.seed)
         if req.output_resolution is not None:
             spec["output_resolution"] = int(req.output_resolution)
+        if req.model:
+            spec["model"] = req.model
+        if req.components:
+            spec["components"] = [c.model_dump() for c in req.components]
+        _validate_job_components(spec)
         try:
             job = manager.submit(spec, task=req.task, priority=req.priority)
         except QueueFull as exc:
@@ -588,6 +629,7 @@ def create_app() -> FastAPI:
             if task in ("edit", "compose"):
                 body["input_path"] = str(tmp)
 
+        _validate_job_components(body)
         priority = int(body.pop("priority", 0) or 0)
         try:
             job = manager.submit(body, task=task, priority=priority)
@@ -885,8 +927,11 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422,
                                 detail="asset has no prompt to reproduce")
         task = str(params.pop("task", "text_to_image"))
+        model = params.pop("model_id", None)
         spec = {k: v for k, v in params.items() if k in _REPRO_KEYS}
         spec["prompt"] = prompt
+        if model:
+            spec["model"] = model
         spec["lineage"] = [asset_id]
         manager = await _ensure_manager()
         try:
