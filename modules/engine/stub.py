@@ -10,7 +10,9 @@ names ``engine: stub``).
 
 from __future__ import annotations
 
-import base64
+import hashlib
+import struct
+import zlib
 from typing import Any, Optional
 
 from .protocol import (
@@ -26,13 +28,33 @@ from .protocol import (
     TASKS,
 )
 
-#: A 1x1 PNG. Decoded once; every image task yields exactly these bytes.
-_PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
-    "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
-
 _IMAGE_TASKS = {"text_to_image", "edit", "inpaint", "compose", "upscale", "refine"}
 _VIDEO_TASKS = {"text_to_video", "image_to_video", "reference_to_video"}
+
+
+def _solid_png(rgb: tuple, size: int = 8) -> bytes:
+    """A tiny valid RGB PNG of one colour, built with the stdlib only.
+
+    The colour is derived from the request, so different seeds/prompts yield
+    different bytes (and thus different content-addressed assets) while the
+    same request stays byte-for-byte reproducible.
+    """
+    row = bytes(rgb) * size
+    raw = (b"\x00" + row) * size
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _colour_for(request: RunRequest) -> tuple:
+    key = f"{request.task}|{request.seed}|{request.prompt}".encode()
+    digest = hashlib.sha256(key).digest()
+    return (digest[0], digest[1], digest[2])
 
 
 class StubEngine:
@@ -76,7 +98,8 @@ class StubEngine:
                 data=b"STUBAUDIO:" + str(seed).encode(), metadata=meta)
         else:
             payload = AssetPayload(
-                kind="image", mime="image/png", data=_PNG_1X1, metadata=meta)
+                kind="image", mime="image/png",
+                data=_solid_png(_colour_for(request)), metadata=meta)
         return RunResult(
             assets=[payload], engine=self.key, engine_version="stub-1",
             provenance={"deterministic": True, "seed": seed})
