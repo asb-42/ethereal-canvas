@@ -757,6 +757,7 @@ def create_app() -> FastAPI:
         output_resolution: Optional[int] = Form(default=None),
         negative_prompt: Optional[str] = Form(default=None),
         num_steps: Optional[int] = Form(default=None),
+        lineage: Optional[str] = Form(default=None),
         inline: bool = Query(default=False),
         _: None = Depends(require_token),
     ) -> ImageResult:
@@ -789,6 +790,8 @@ def create_app() -> FastAPI:
             spec["num_steps"] = int(num_steps)
         if seed is not None:
             spec["seed"] = int(seed)
+        if lineage:
+            spec["lineage"] = [x for x in lineage.split(",") if x]
         started = time.monotonic()
         try:
             job = manager.submit(spec, task="edit")
@@ -838,6 +841,33 @@ def create_app() -> FastAPI:
     @app.get("/v1/assets/stats")
     async def asset_stats(_: None = Depends(require_token)) -> dict:
         return get_asset_store().stats()
+
+    @app.get("/v1/assets/export")
+    async def export_assets(_: None = Depends(require_token)) -> FileResponse:
+        from modules.runtime.paths import tmp_path
+
+        path = tmp_path("assets_export", "zip")
+        get_asset_store().export_zip(path)
+        return FileResponse(path, media_type="application/zip",
+                            filename="assets.zip")
+
+    @app.post("/v1/assets/import", status_code=201)
+    async def import_assets(
+        file: UploadFile = File(...),
+        _: None = Depends(require_token),
+    ) -> dict:
+        from modules.runtime.paths import tmp_path
+
+        path = tmp_path("assets_import", "zip")
+        path.write_bytes(await file.read())
+        try:
+            count = get_asset_store().import_zip(path)
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return {"imported": count}
 
     @app.get("/v1/assets")
     async def list_assets(
@@ -894,6 +924,18 @@ def create_app() -> FastAPI:
         return FileResponse(path,
                             media_type=record.get("mime") or "application/octet-stream",
                             filename=record["filename"])
+
+    @app.get("/v1/assets/{asset_id}/thumb")
+    async def asset_thumb(asset_id: str,
+                          _: None = Depends(require_token)) -> FileResponse:
+        store = get_asset_store()
+        record = store.get(asset_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="asset not found")
+        thumb = store.ensure_thumbnail(record)
+        if thumb is None or not thumb.is_file():
+            raise HTTPException(status_code=404, detail="no thumbnail for this asset")
+        return FileResponse(thumb, media_type="image/webp")
 
     @app.get("/v1/assets/{asset_id}/parameters")
     async def asset_parameters(asset_id: str,

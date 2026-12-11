@@ -248,6 +248,48 @@ def test_job_with_component_stack_records_provenance(monkeypatch):
     ]
 
 
+def test_asset_thumb_export_import():
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(buf, format="PNG")
+    buf.seek(0)
+    aid = client.post("/v1/assets", headers=AUTH,
+                      files={"file": ("t.png", buf, "image/png")}).json()["asset"]["id"]
+
+    thumb = client.get(f"/v1/assets/{aid}/thumb", headers=AUTH)
+    assert thumb.status_code in (200, 404)  # 404 only if the build lacks WebP
+    if thumb.status_code == 200:
+        assert thumb.headers["content-type"].startswith("image/webp")
+
+    export = client.get("/v1/assets/export", headers=AUTH)
+    assert export.status_code == 200
+    assert export.headers["content-type"] == "application/zip"
+
+    imported = client.post(
+        "/v1/assets/import", headers=AUTH,
+        files={"file": ("assets.zip", export.content, "application/zip")})
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["imported"] >= 1
+
+
+def test_edit_records_lineage_from_a_reference(monkeypatch):
+    monkeypatch.setenv("EC_ENGINE", "stub")
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), "white").save(buf, format="PNG")
+    buf.seek(0)
+    parent = client.post("/v1/assets", headers=AUTH,
+                         files={"file": ("p.png", buf, "image/png")}).json()["asset"]["id"]
+    buf.seek(0)
+    r = client.post("/v1/edit", headers=AUTH,
+                    files={"image": ("p.png", buf, "image/png")},
+                    data={"prompt": "make it dusk", "lineage": parent})
+    assert r.status_code == 200, r.text
+    child = r.json()["asset_id"]
+    assert child
+    lineage = client.get(f"/v1/assets/{child}/lineage", headers=AUTH).json()
+    ancestors = [x for level in lineage["ancestors"] for x in level]
+    assert parent in ancestors
+
+
 def test_unknown_component_is_rejected(monkeypatch):
     monkeypatch.setenv("EC_ENGINE", "stub")
     from modules.registry import store as registry_store
