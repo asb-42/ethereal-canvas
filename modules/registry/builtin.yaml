@@ -1,0 +1,165 @@
+# Shipped model & component descriptors.
+#
+# This file is data, not code: adding a model or component is an edit here, not
+# a new UI screen or a code branch (docs/plans/03-models-video-components.md).
+#
+# Rules enforced by modules/registry/store.py:
+#   * `tasks`/`modalities` must be in the shared vocabularies
+#     (modules/engine/protocol.py).
+#   * an `enabled: true` entry MUST name a licence the checkout knows and has
+#     not flagged as review-required (modules/runtime/model_access.py).
+#   * planned checkpoints whose terms are not yet recorded ship
+#     `enabled: false` and surface as "planned" (available: false).
+#
+# The MiniMax entries below are PLANNED placeholders: their exact upstream repo
+# ids and licence terms are not verified yet, so they are disabled and their
+# licence keys are review-required. They document intent and drive the
+# capability model; they are not selectable until the terms are recorded.
+
+models:
+  # ---------------------------------------------------------------- supported
+  - id: "Qwen/Qwen-Image-2.1"
+    name: "Qwen-Image 2.1 (unified generate + edit)"
+    family: "qwen-image-2.1"
+    tasks: ["text_to_image", "edit", "compose"]
+    modalities: ["text", "image"]
+    engine: "diffusers"
+    weights_layout: "diffusers"
+    license_key: "Qwen/Qwen-Image-2.1"
+    safety_variants:
+      text_encoder: ["stock", "heretic"]
+    default_components:
+      text_encoder: "pottokao/Qwen-Image-2.1-Text-Encoder-Heretic"
+    parameters_schema:
+      - {key: "seed", type: "int", min: 0, max: 4294967295}
+      - {key: "num_steps", type: "int", min: 1, max: 100, default: 40}
+      - {key: "width", type: "int", enum: [512, 768, 1024, 2048]}
+      - {key: "height", type: "int", enum: [512, 768, 1024, 2048]}
+      - {key: "negative_prompt", type: "text"}
+      - {key: "prompt_rewrite", type: "bool", default: false}
+    ui:
+      group: "image"
+      panels: ["prompt", "size", "sampling", "encoder"]
+    memory_profile:
+      peak_gib: 119
+      device_class: "GB10/unified"
+    notes: "One checkpoint serves generation, editing and multi-reference composition; default backend."
+
+  - id: "Qwen/Qwen-Image-2512"
+    name: "Qwen-Image 2512 (legacy text-to-image)"
+    family: "qwen-image-2512"
+    tasks: ["text_to_image"]
+    modalities: ["text", "image"]
+    engine: "diffusers"
+    weights_layout: "diffusers"
+    license_key: "Qwen/Qwen-Image-2512"
+    parameters_schema:
+      - {key: "seed", type: "int", min: 0, max: 4294967295}
+      - {key: "num_steps", type: "int", min: 1, max: 100, default: 20}
+      - {key: "width", type: "int", enum: [512, 768, 1024]}
+      - {key: "height", type: "int", enum: [512, 768, 1024]}
+    ui:
+      group: "image"
+      panels: ["prompt", "size", "sampling"]
+    notes: "Legacy backend; retained for the 2512/2511 pair."
+
+  - id: "Qwen/Qwen-Image-Edit-2511"
+    name: "Qwen-Image-Edit 2511 (legacy edit + inpaint)"
+    family: "qwen-image-edit-2511"
+    tasks: ["edit", "compose", "inpaint"]
+    modalities: ["text", "image", "mask"]
+    engine: "diffusers"
+    weights_layout: "diffusers"
+    license_key: "Qwen/Qwen-Image-Edit-2511"
+    parameters_schema:
+      - {key: "seed", type: "int", min: 0, max: 4294967295}
+      - {key: "num_steps", type: "int", min: 1, max: 100, default: 20}
+      - {key: "strength", type: "float", min: 0.0, max: 1.0, default: 0.8}
+    ui:
+      group: "image"
+      panels: ["prompt", "sampling"]
+    notes: "Legacy pair; also backs the inpainting route."
+
+  # ------------------------------------------------------------------ planned
+  - id: "MiniMaxAI/MiniMax-H3"
+    name: "MiniMax H3 (omni-modal video)"
+    family: "minimax-h3"
+    tasks: ["text_to_video", "image_to_video", "reference_to_video"]
+    modalities: ["text", "image", "video", "audio"]
+    engine: "diffusers"
+    weights_layout: "unknown"
+    license_key: "MiniMaxAI/MiniMax-H3"
+    enabled: false
+    safety_variants:
+      text_encoder: ["stock", "abliterated"]
+    default_components:
+      text_encoder: "pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF"
+    parameters_schema:
+      - {key: "seed", type: "int", min: 0, max: 4294967295}
+      - {key: "duration_s", type: "float", min: 4, max: 15, default: 5}
+      - {key: "fps", type: "int", enum: [24]}
+      - {key: "reference_images", type: "asset_list", max: 9}
+      - {key: "reference_videos", type: "asset_list", max: 3}
+      - {key: "reference_audio", type: "asset_list", max: 3}
+    ui:
+      group: "video"
+      panels: ["prompt", "references", "duration"]
+    notes: "PLANNED, disabled: exact repo id/terms unverified. T2V/I2V/reference-to-video; native stereo audio."
+
+  - id: "MiniMaxAI/MiniMax-H3-Image"
+    name: "MiniMax H3-Image"
+    family: "minimax-h3"
+    tasks: ["text_to_image", "edit", "compose", "upscale"]
+    modalities: ["text", "image"]
+    engine: "diffusers"
+    weights_layout: "unknown"
+    license_key: "MiniMaxAI/MiniMax-H3-Image"
+    enabled: false
+    parameters_schema:
+      - {key: "seed", type: "int", min: 0, max: 4294967295}
+      - {key: "num_steps", type: "int", min: 1, max: 100}
+      - {key: "width", type: "int"}
+      - {key: "height", type: "int"}
+    ui:
+      group: "image"
+      panels: ["prompt", "size", "sampling"]
+    notes: "PLANNED, disabled: high-resolution image generation/editing sibling of H3."
+
+components:
+  # ------------------------------------------------- text encoders (supported)
+  - id: "pottokao/Qwen-Image-2.1-Text-Encoder-Heretic"
+    kind: "text_encoder"
+    compatible_families: ["qwen-image-2.1"]
+    license_key: "pottokao/Qwen-Image-2.1-Text-Encoder-Heretic"
+    safety_variant: true
+    notes: "Abliterated Qwen3-VL-8B; refusal behaviour removed by directional ablation."
+
+  # -------------------------------------------------------- rewriters (opt-in)
+  - id: "Qwen/Qwen-Image-2.1-PE-T2I"
+    kind: "rewriter"
+    compatible_families: ["qwen-image-2.1"]
+    license_key: "Qwen/Qwen-Image-2.1-PE-T2I"
+    notes: "Prompt-expansion companion for text-to-image."
+
+  - id: "Qwen/Qwen-Image-2.1-PE-I2I"
+    kind: "rewriter"
+    compatible_families: ["qwen-image-2.1"]
+    license_key: "Qwen/Qwen-Image-2.1-PE-I2I"
+    notes: "Prompt-expansion companion for image-to-image."
+
+  # ------------------------------------------------- H3 text encoders (planned)
+  - id: "MiniMaxAI/MiniMax-H3-TextEncoder"
+    kind: "text_encoder"
+    compatible_families: ["minimax-h3"]
+    license_key: "MiniMaxAI/MiniMax-H3-TextEncoder"
+    enabled: false
+    notes: "PLANNED: stock Qwen3-VL-32B conditioning encoder for H3; repo id/terms unverified."
+
+  - id: "pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF"
+    kind: "text_encoder"
+    compatible_families: ["minimax-h3"]
+    license_key: "pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF"
+    safety_variant: true
+    format: "gguf"
+    enabled: false
+    notes: "PLANNED: abliterated Qwen3-VL-32B for H3, quantised (GGUF). Needs a GGUF runtime."

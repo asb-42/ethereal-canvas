@@ -82,6 +82,26 @@ MODEL_LICENSES = {
         "license": "Apache License 2.0",
         "url": "https://huggingface.co/pottokao/Qwen-Image-2.1-Text-Encoder-Heretic",
     },
+    # Planned checkpoints: the names are recorded so they normalise and are
+    # reported as *review-required* (license: None), never silently permitted.
+    # They become loadable only once their terms are verified and filled in.
+    # The exact repo ids below are placeholders pending that verification.
+    "MiniMaxAI/MiniMax-H3": {
+        "license": None,
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+    },
+    "MiniMaxAI/MiniMax-H3-Image": {
+        "license": None,
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image",
+    },
+    "MiniMaxAI/MiniMax-H3-TextEncoder": {
+        "license": None,
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+    },
+    "pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF": {
+        "license": None,
+        "url": "https://huggingface.co/pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF",
+    },
 }
 
 # Set to "1" for headless or CI runs where the operator has already read the
