@@ -17,7 +17,19 @@ npm run dev       # dev server on :5173, proxies /v1 to the API on :7861
 npm run build     # build to frontend/dist (commit the result)
 npm run test      # vitest unit tests
 npm run typecheck # vue-tsc
+npm run gen:api   # regenerate src/api/schema.gen.ts from a running API
+npm run e2e       # Playwright E2E against the built SPA + stub engines
 ```
+
+`npm run e2e` needs `npx playwright install chromium` once, plus an API
+environment (`fastapi`, `uvicorn`, `python-multipart`, `pyyaml`, `pillow`,
+`numpy`). It starts the API itself with `EC_ENGINE=stub`
+(`playwright.config.ts`), so no GPU or weights are required. Set `EC_PYTHON`
+to the interpreter that has those packages.
+
+`gen:api` fetches `/openapi.json` (`EC_OPENAPI_URL`, default
+`http://127.0.0.1:7861/openapi.json`) and must be re-run when the API schema
+changes; CI fails on drift.
 
 Run the API alongside the dev server:
 

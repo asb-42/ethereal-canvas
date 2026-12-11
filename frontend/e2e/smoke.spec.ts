@@ -1,0 +1,33 @@
+import { expect, test } from '@playwright/test'
+
+// Golden flows against the built SPA served by FastAPI, with deterministic
+// stub engines (EC_ENGINE=stub). No GPU, weights or network calls.
+test('app shell loads', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Ethereal Canvas').first()).toBeVisible()
+})
+
+test('generate produces an image through the job queue', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('textarea').first().fill('a lighthouse in fog')
+  await page.getByTestId('generate-btn').click()
+  await expect(page.getByTestId('result-image')).toBeVisible({ timeout: 30_000 })
+})
+
+test('jobs view lists jobs', async ({ page }) => {
+  await page.goto('/#/jobs')
+  await expect(page.getByText('Jobs').first()).toBeVisible()
+  await expect(page.locator('.p-datatable')).toBeVisible()
+})
+
+test('video view produces a playable clip', async ({ page }) => {
+  await page.goto('/#/video')
+  await page.locator('textarea').first().fill('a paper boat drifting downstream')
+  await page.getByTestId('generate-video-btn').click()
+  await expect(page.getByTestId('result-video')).toBeVisible({ timeout: 30_000 })
+})
+
+test('models view shows the registry', async ({ page }) => {
+  await page.goto('/#/models')
+  await expect(page.getByText('Qwen-Image 2.1').first()).toBeVisible()
+})

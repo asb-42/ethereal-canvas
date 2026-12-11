@@ -171,6 +171,7 @@ onMounted(() => {
           <Button
             label="Generate video"
             icon="pi pi-video"
+            data-testid="generate-video-btn"
             :disabled="busy || !prompt.trim()"
             @click="submit"
           />
@@ -185,7 +186,7 @@ onMounted(() => {
         <Message v-else-if="error" severity="error" :closable="false">{{ error }}</Message>
 
         <div v-if="videoUrl" class="result">
-          <video ref="videoEl" :src="videoUrl" controls crossOrigin="anonymous" />
+          <video ref="videoEl" :src="videoUrl" controls crossOrigin="anonymous" data-testid="result-video" />
           <div class="row" style="margin-top: 0.5rem">
             <Button label="Export frame as PNG" icon="pi pi-camera" severity="secondary" @click="exportFrame" />
           </div>

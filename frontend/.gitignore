@@ -1,5 +1,7 @@
 node_modules/
 coverage/
+test-results/
+playwright-report/
 *.local
 
 # NOTE: dist/ is intentionally committed. The Python runtime must not require

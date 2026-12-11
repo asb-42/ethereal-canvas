@@ -112,6 +112,7 @@ async function submit(): Promise<void> {
           <Button
             label="Generate"
             icon="pi pi-sparkles"
+            data-testid="generate-btn"
             :disabled="busy || !prompt.trim()"
             @click="submit"
           />
@@ -127,7 +128,7 @@ async function submit(): Promise<void> {
         <Message v-else-if="error" severity="error" :closable="false">{{ error }}</Message>
 
         <div class="result">
-          <img v-if="imageUrl" :src="imageUrl" alt="generated image" />
+          <img v-if="imageUrl" :src="imageUrl" alt="generated image" data-testid="result-image" />
         </div>
       </template>
     </Card>

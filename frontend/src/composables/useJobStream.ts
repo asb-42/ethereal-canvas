@@ -16,6 +16,8 @@ export function useJobStream() {
   const progress = ref({ step: 0, total: 0 })
   const lastEvent = ref<JobEvent | null>(null)
   let source: EventSource | null = null
+  let ended = false
+  let currentJob = ''
 
   function close(): void {
     if (source) {
@@ -24,26 +26,67 @@ export function useJobStream() {
     }
   }
 
+  function normalizeTerminal(job: {
+    id?: string
+    status: JobStatus
+    result?: unknown
+  }): JobEvent {
+    return {
+      type:
+        job.status === 'failed'
+          ? 'error'
+          : job.status === 'cancelled'
+            ? 'cancelled'
+            : 'done',
+      job: job.id ?? currentJob,
+      ts: Date.now(),
+      data: { result: job.result },
+    }
+  }
+
   function connect(jobId: string, handlers: StreamHandlers = {}): void {
     close()
+    ended = false
+    currentJob = jobId
     status.value = 'queued'
     source = new EventSource(api.eventsUrl(jobId))
 
     const finish = (terminal: JobStatus) => {
+      if (ended) return
+      ended = true
       status.value = terminal
       close()
       handlers.onEnd?.(terminal)
     }
 
+    const handleSnapshot = (event: JobEvent): boolean => {
+      // A job that finished before the stream connected arrives as a terminal
+      // snapshot. Normalise it to the done/error/cancelled event views handle.
+      const job = event.data?.job as
+        | { id?: string; status?: JobStatus; result?: unknown }
+        | undefined
+      const jobStatus = (job?.status ?? '') as JobStatus
+      if (!TERMINAL.includes(jobStatus)) return false
+      handlers.onEvent?.(
+        normalizeTerminal({ id: job?.id, status: jobStatus, result: job?.result }),
+      )
+      finish(jobStatus)
+      return true
+    }
+
     for (const type of ['snapshot', 'queued', 'started', 'progress', 'done', 'error', 'cancelled']) {
       source.addEventListener(type, (message: MessageEvent) => {
+        if (ended) return
         const event = JSON.parse(message.data) as JobEvent
         lastEvent.value = event
-        handlers.onEvent?.(event)
+
         if (type === 'snapshot') {
-          const jobStatus = (event.data?.job?.status ?? '') as JobStatus
-          if (TERMINAL.includes(jobStatus)) finish(jobStatus)
-        } else if (type === 'started') {
+          if (!handleSnapshot(event)) handlers.onEvent?.(event)
+          return
+        }
+
+        handlers.onEvent?.(event)
+        if (type === 'started') {
           status.value = 'running'
         } else if (type === 'progress') {
           progress.value = { step: event.data.step, total: event.data.total }
@@ -58,7 +101,25 @@ export function useJobStream() {
     }
 
     source.onerror = () => {
-      if (source) finish((status.value === 'idle' ? 'failed' : status.value) as JobStatus)
+      // A finished job's stream closes immediately; the browser may surface an
+      // error before (or instead of) dispatching the snapshot. Ask REST for the
+      // authoritative state and process it when terminal.
+      if (ended) return
+      void api
+        .getJob(jobId)
+        .then(({ job }) => {
+          if (ended) return
+          if (TERMINAL.includes(job.status)) {
+            handlers.onEvent?.(
+              normalizeTerminal({ id: job.id, status: job.status, result: job.result }),
+            )
+            finish(job.status)
+          }
+          // Non-terminal: leave reconnection to the browser.
+        })
+        .catch(() => {
+          // API unreachable; let EventSource retry.
+        })
     }
   }
 
