@@ -6,6 +6,9 @@ runtime/outputs/
 runtime/models/
 runtime/cache/
 
+# Local registry override (machine-specific model/component additions)
+/config/registry.local.yaml
+
 # Model directories (including downloaded models)
 models/
 *.safetensors
