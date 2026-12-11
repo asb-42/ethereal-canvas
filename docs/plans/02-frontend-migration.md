@@ -39,6 +39,12 @@ that makes a clean frontend split possible.
 | i18n | **vue-i18n** (optional, phase 2) | docs stay English per repo rules; UI strings can be localised |
 | Tests | **Vitest** (unit) + **Playwright** (e2e) | see §8 |
 
+**PrimeVue version note (M2).** PrimeVue **5** ships under the commercial
+PrimeUI license (Community License only for small/non-commercial users, with a
+required license key), which is incompatible with this AGPL project's
+assumptions. The frontend therefore pins **PrimeVue 4.x + `@primeuix/themes`
+1.x, both MIT**. Revisit only if a license for v5 is deliberately acquired.
+
 New build dependency: **Node.js ≥ 20 + a package manager** must be present to
 *rebuild* the frontend. The built SPA (`frontend/dist`) **is committed** (D10),
 so the running Python app never needs Node (see §6). This is an explicit,
