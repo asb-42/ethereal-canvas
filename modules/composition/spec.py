@@ -139,6 +139,38 @@ def validate(spec: CompositionSpec, registry: Any, *,
     return errors
 
 
+def validate_components(components, registry: Any, *,
+                        base_family: Optional[str] = None) -> list[str]:
+    """Validate a component stack without a full CompositionSpec.
+
+    Used by the API, where the base model may be chosen by configuration
+    rather than named in the request.
+    """
+    errors: list[str] = []
+    for applied in components:
+        if not applied.enabled:
+            continue
+        try:
+            comp = registry.get_component(applied.id)
+        except Exception as exc:
+            errors.append(f"component: {exc}")
+            continue
+        if not comp.enabled:
+            errors.append(f"component {comp.id!r} is planned/disabled")
+            continue
+        if base_family and not comp.supports_family(base_family):
+            errors.append(
+                f"component {comp.id!r} is not compatible with family "
+                f"{base_family!r} (supports: {sorted(comp.compatible_families)})")
+        if applied.weight is not None and comp.scale_range is not None:
+            low, high = comp.scale_range
+            if not (low <= applied.weight <= high):
+                errors.append(
+                    f"component {comp.id!r} weight {applied.weight} is outside "
+                    f"[{low}, {high}]")
+    return errors
+
+
 def validate_or_raise(spec: CompositionSpec, registry: Any, **kwargs: Any) -> None:
     errors = validate(spec, registry, **kwargs)
     if errors:
