@@ -15,6 +15,7 @@ export function useJobStream() {
   const status = ref<JobStatus | 'idle'>('idle')
   const progress = ref({ step: 0, total: 0 })
   const lastEvent = ref<JobEvent | null>(null)
+  const logs = ref<string[]>([])
   let source: EventSource | null = null
   let ended = false
   let currentJob = ''
@@ -48,6 +49,7 @@ export function useJobStream() {
     close()
     ended = false
     currentJob = jobId
+    logs.value = []
     status.value = 'queued'
     source = new EventSource(api.eventsUrl(jobId))
 
@@ -74,7 +76,7 @@ export function useJobStream() {
       return true
     }
 
-    for (const type of ['snapshot', 'queued', 'started', 'progress', 'done', 'error', 'cancelled']) {
+    for (const type of ['snapshot', 'queued', 'started', 'progress', 'log', 'done', 'error', 'cancelled']) {
       source.addEventListener(type, (message: MessageEvent) => {
         if (ended) return
         const event = JSON.parse(message.data) as JobEvent
@@ -90,6 +92,8 @@ export function useJobStream() {
           status.value = 'running'
         } else if (type === 'progress') {
           progress.value = { step: event.data.step, total: event.data.total }
+        } else if (type === 'log') {
+          logs.value.push(String(event.data?.message ?? ''))
         } else if (type === 'done') {
           finish('done')
         } else if (type === 'error') {
@@ -124,5 +128,5 @@ export function useJobStream() {
   }
 
   onUnmounted(close)
-  return { status, progress, lastEvent, connect, close }
+  return { status, progress, lastEvent, logs, connect, close }
 }

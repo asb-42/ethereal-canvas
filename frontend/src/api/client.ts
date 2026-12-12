@@ -2,8 +2,10 @@ import type {
   Asset,
   AssetLineage,
   AssetList,
+  DownloadStatus,
   ImageResult,
   Job,
+  LicenseInfo,
   Registry,
 } from './types'
 
@@ -154,6 +156,32 @@ export const api = {
   assetStats: () =>
     request<{ count: number; bytes: number; kinds: Record<string, number> }>(
       '/v1/assets/stats'),
+
+  assetTags: (q?: string) =>
+    request<{ tags: string[] }>(`/v1/assets/tags${query({ q })}`),
+
+  // ------------------------------------------------------------- catalog
+  catalogLicense: (id: string) =>
+    request<{ id: string; license: LicenseInfo; describe: string | null }>(
+      `/v1/catalog/license${query({ id })}`),
+
+  catalogAccept: (id: string) =>
+    request<{ id: string; accepted: Record<string, unknown> }>(
+      '/v1/catalog/accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      }),
+
+  catalogDownload: (id: string) =>
+    request<DownloadStatus>('/v1/catalog/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }),
+
+  catalogDownloadStatus: (id: string) =>
+    request<DownloadStatus>(`/v1/catalog/download${query({ id })}`),
 
   assetLineage: (id: string) =>
     request<AssetLineage>(`/v1/assets/${id}/lineage`),

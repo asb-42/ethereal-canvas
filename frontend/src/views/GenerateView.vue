@@ -171,6 +171,7 @@ async function submit(): Promise<void> {
           :status="stream.status.value"
           :progress="stream.progress.value"
           :error="error"
+          :logs="stream.logs.value"
         />
         <Message v-else-if="error" severity="error" :closable="false">{{ error }}</Message>
 

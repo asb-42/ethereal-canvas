@@ -7,6 +7,7 @@ const props = defineProps<{
   status: string
   progress: { step: number; total: number }
   error?: string
+  logs?: string[]
 }>()
 
 const percent = computed(() => {
@@ -41,5 +42,8 @@ const severity = computed(() => {
     </div>
     <ProgressBar :value="percent" :showValue="false" />
     <small v-if="props.error" style="color: var(--p-red-400)">{{ props.error }}</small>
+    <ul v-if="props.logs && props.logs.length" class="job-log">
+      <li v-for="(line, index) in props.logs" :key="index" class="mono">{{ line }}</li>
+    </ul>
   </div>
 </template>

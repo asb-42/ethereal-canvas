@@ -5,6 +5,7 @@ import Card from 'primevue/card'
 import Column from 'primevue/column'
 import DataTable from 'primevue/datatable'
 import Tag from 'primevue/tag'
+import CatalogActions from '../components/CatalogActions.vue'
 import { useModelsStore } from '../stores/models'
 
 const store = useModelsStore()
@@ -51,6 +52,11 @@ onMounted(() => {
                 :value="data.available ? 'available' : data.enabled ? 'licence?' : 'planned'"
                 :severity="data.available ? 'success' : 'secondary'"
               />
+            </template>
+          </Column>
+          <Column header="Licence / Download">
+            <template #body="{ data }">
+              <CatalogActions :itemId="data.id" :license="data.license" @changed="store.load" />
             </template>
           </Column>
         </DataTable>

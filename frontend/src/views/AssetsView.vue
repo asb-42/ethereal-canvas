@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import AutoComplete from 'primevue/autocomplete'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Column from 'primevue/column'
@@ -15,7 +16,13 @@ import type { Asset } from '../api/types'
 import { useAssetsStore } from '../stores/assets'
 
 const router = useRouter()
+const route = useRoute()
 const assetsStore = useAssetsStore()
+
+const tagSuggestions = ref<string[]>([])
+async function onTagComplete(event: { query: string }): Promise<void> {
+  tagSuggestions.value = (await api.assetTags(event.query)).tags
+}
 
 const assets = ref<Asset[]>([])
 const cursor = ref<string | null>(null)
@@ -92,6 +99,15 @@ async function refreshStats(): Promise<void> {
   } catch {
     /* header stats are optional */
   }
+}
+
+function resetFilters(): void {
+  query.value = ''
+  kind.value = ''
+  tag.value = ''
+  sort.value = 'created_at:desc'
+  cursor.value = null
+  void load(true)
 }
 
 function humanSize(bytes: number): string {
@@ -194,10 +210,27 @@ async function openById(id: string): Promise<void> {
   await openDetail(asset)
 }
 
+function clearAssetQuery(): void {
+  if (route.query.asset) void router.replace({ name: 'assets', query: {} })
+}
+
 onMounted(async () => {
   await load(true)
   void refreshStats()
 })
+
+watch(
+  () => route.query.asset,
+  async (wanted) => {
+    if (typeof wanted !== 'string' || !wanted) return
+    try {
+      await openById(wanted)
+    } catch {
+      /* a stale link is not an error worth showing */
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -212,8 +245,8 @@ onMounted(async () => {
       <template #content>
         <div class="row" style="margin-bottom: 0.75rem">
           <div class="field" style="margin: 0">
-            <label>Search prompt</label>
-            <InputText v-model="query" placeholder="text in prompt…" @keyup.enter="load(true)" />
+            <label>Search (prompt or tag)</label>
+            <InputText v-model="query" placeholder="prompt or tag…" @keyup.enter="load(true)" />
           </div>
           <div class="field" style="margin: 0">
             <label>Kind</label>
@@ -221,14 +254,21 @@ onMounted(async () => {
           </div>
           <div class="field" style="margin: 0">
             <label>Tag</label>
-            <InputText v-model="tag" placeholder="tag" @keyup.enter="load(true)" />
+            <AutoComplete
+              v-model="tag"
+              :suggestions="tagSuggestions"
+              placeholder="tag (substring ok)"
+              @complete="onTagComplete"
+              @item-select="load(true)"
+              @keyup.enter="load(true)"
+            />
           </div>
           <div class="field" style="margin: 0">
             <label>Sort</label>
             <Select v-model="sort" :options="sorts" optionLabel="label" optionValue="value" />
           </div>
           <Button label="Apply" icon="pi pi-search" @click="load(true)" />
-          <Button label="Reset" severity="secondary" @click="query=''; kind=''; tag=''; sort='created_at:desc'; load(true)" />
+          <Button label="Reset" icon="pi pi-filter-slash" severity="secondary" @click="resetFilters" />
         </div>
 
         <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
@@ -278,7 +318,7 @@ onMounted(async () => {
       </template>
     </Card>
 
-    <Dialog v-model:visible="detailVisible" modal :header="selected?.filename || 'Asset'" style="width: 46rem">
+    <Dialog v-model:visible="detailVisible" modal :header="selected?.filename || 'Asset'" style="width: 46rem" @hide="clearAssetQuery">
       <div v-if="selected">
         <div v-if="mediaUrl" style="margin-bottom: 0.75rem">
           <img v-if="selected.kind === 'image'" :src="mediaUrl" style="max-width: 100%" />

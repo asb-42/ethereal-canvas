@@ -27,8 +27,10 @@ Video (MiniMax H3) is scaffolded and treated as a first-class modality.
 - NVIDIA GPU around ~120 GiB (GB10 class) for the full Qwen-Image 2.1
   pipeline; see `docs/user_guide.md`.
 - The pinned `.venv-qi21` environment: `./scripts/setup_qi21_env.sh`.
-- Upstream weight licences accepted per machine, e.g.
-  `scripts/accept_model_license.py --model Qwen/Qwen-Image-2.1 --yes`.
+- Upstream weight licences accepted per machine. The **Models** and
+  **Components** screens show each upstream licence and its terms and offer
+  *Accept* + *Download*; `scripts/accept_model_license.py` and
+  `scripts/download_models.py` remain available for headless setups.
   Weights are fetched separately and never redistributed here.
 - Node.js ≥ 22 only to **rebuild** the frontend; the committed
   `frontend/dist` runs without it.

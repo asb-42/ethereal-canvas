@@ -27,9 +27,11 @@ test('video view produces a playable clip', async ({ page }) => {
   await expect(page.getByTestId('result-video')).toBeVisible({ timeout: 30_000 })
 })
 
-test('models view shows the registry', async ({ page }) => {
+test('models view shows the registry and licences', async ({ page }) => {
   await page.goto('/#/models')
   await expect(page.getByText('Qwen-Image 2.1').first()).toBeVisible()
+  // the licence name is shown (and links to the upstream terms)
+  await expect(page.getByText('Qwen Research License Agreement').first()).toBeVisible()
 })
 
 test('generate view offers the component stack', async ({ page }) => {

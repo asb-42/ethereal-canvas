@@ -9,9 +9,12 @@ pipeline. Video (MiniMax H3, T2V/I2V) is supported on the same path; without
 an H3 runtime, `EC_ENGINE=stub` produces deterministic test media.
 
 Requirements: an NVIDIA GPU around ~120 GiB (GB10 class) for the full pipeline,
-the `.venv-qi21` environment (`scripts/setup_qi21_env.sh`) and an accepted
-upstream licence
-(`scripts/accept_model_license.py --model Qwen/Qwen-Image-2.1 --yes`).
+the `.venv-qi21` environment (`scripts/setup_qi21_env.sh`) and the upstream
+licence. On first run open **Models** (and **Components** for the rewriter,
+VAE and LoRAs), read the linked terms, then press **Accept** and **Download**.
+The same actions exist as scripts
+(`scripts/accept_model_license.py`, `scripts/download_models.py`) for headless
+machines.
 
 ## Launch
 

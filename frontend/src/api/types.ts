@@ -12,12 +12,15 @@ export interface JobProgress {
 export interface JobResult {
   path?: string
   filename?: string
+  asset_id?: string
+  files?: { filename: string; kind: string; mime: string; asset_id?: string }[]
 }
 
 export interface Job {
   id: string
   task: string
   status: JobStatus
+  prompt?: string | null
   priority: number
   progress: JobProgress
   created_at: number
@@ -45,6 +48,22 @@ export interface ParameterField {
   label?: string
 }
 
+export interface LicenseInfo {
+  key?: string
+  name?: string | null
+  url?: string | null
+  known: boolean
+  requires_review: boolean
+  accepted: boolean
+}
+
+export interface DownloadStatus {
+  id: string
+  status: 'idle' | 'downloading' | 'done' | 'error'
+  message?: string
+  present?: boolean
+}
+
 export interface ModelDescriptor {
   id: string
   name: string
@@ -58,6 +77,8 @@ export interface ModelDescriptor {
   parameters_schema: ParameterField[]
   ui: Record<string, unknown>
   notes: string
+  license_key: string
+  license: LicenseInfo
 }
 
 export interface ComponentDescriptor {
@@ -70,6 +91,9 @@ export interface ComponentDescriptor {
   available: boolean
   scale_range: [number, number] | null
   notes: string
+  license_key: string
+  license: LicenseInfo
+  source: string
 }
 
 export interface Registry {

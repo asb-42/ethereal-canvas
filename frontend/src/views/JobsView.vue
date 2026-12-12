@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import DataTable from 'primevue/datatable'
@@ -9,6 +10,7 @@ import type { Job, JobStatus } from '../api/types'
 import { useJobsStore } from '../stores/jobs'
 
 const jobs = useJobsStore()
+const router = useRouter()
 const timer = ref<number | null>(null)
 
 function severity(status: JobStatus): string {
@@ -31,6 +33,16 @@ function progressText(job: Job): string {
   return `${job.progress.step}/${job.progress.total}`
 }
 
+function assetId(job: Job): string | null {
+  const result = job.result as { asset_id?: string; files?: { asset_id?: string }[] } | null
+  return result?.asset_id ?? result?.files?.[0]?.asset_id ?? null
+}
+
+function viewAsset(job: Job): void {
+  const id = assetId(job)
+  if (id) router.push({ name: 'assets', query: { asset: id } })
+}
+
 onMounted(() => {
   void jobs.refresh()
   timer.value = window.setInterval(() => void jobs.refresh(), 3000)
@@ -50,16 +62,19 @@ onUnmounted(() => {
           <small class="muted">One job runs at a time; the rest queue.</small>
         </div>
 
-        <DataTable :value="jobs.jobs" dataKey="id" size="small" scrollable scrollHeight="60vh">
-          <Column field="id" header="Job" style="max-width: 12rem">
+        <DataTable :value="jobs.jobs" dataKey="id" size="small" scrollable scrollHeight="60vh" data-testid="jobs-table">
+          <Column field="prompt" header="Prompt">
             <template #body="{ data }">
-              <span class="mono">{{ data.id }}</span>
+              <span>{{ data.prompt || data.task }}</span>
             </template>
           </Column>
           <Column field="task" header="Task" />
           <Column field="status" header="Status">
             <template #body="{ data }">
               <Tag :value="data.status" :severity="severity(data.status)" />
+              <div v-if="data.error" class="mono" style="color: var(--p-red-400); margin-top: 0.2rem">
+                {{ data.error }}
+              </div>
             </template>
           </Column>
           <Column header="Progress">
@@ -67,8 +82,21 @@ onUnmounted(() => {
               <span class="mono">{{ progressText(data) }}</span>
             </template>
           </Column>
+          <Column field="id" header="Job" style="max-width: 10rem">
+            <template #body="{ data }">
+              <span class="mono">{{ data.id }}</span>
+            </template>
+          </Column>
           <Column header="Actions">
             <template #body="{ data }">
+              <Button
+                v-if="data.status === 'done' && assetId(data)"
+                label="View asset"
+                icon="pi pi-image"
+                size="small"
+                text
+                @click="viewAsset(data)"
+              />
               <Button
                 v-if="data.status === 'queued' || data.status === 'running'"
                 label="Cancel"
@@ -78,7 +106,7 @@ onUnmounted(() => {
                 @click="jobs.cancel(data.id)"
               />
               <Button
-                v-else
+                v-else-if="data.status === 'failed' || data.status === 'cancelled'"
                 label="Retry"
                 size="small"
                 text
