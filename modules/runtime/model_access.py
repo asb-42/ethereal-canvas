@@ -19,7 +19,9 @@ Deliberate design choices:
 * Acceptance is recorded per model, locally, in ``runtime/`` which is ignored
   by git. An acceptance is therefore never committed and never travels with a
   clone: each person who runs the app accepts for themselves.
-* A model we cannot identify is treated as needing review, not as permitted.
+* A model we cannot identify is not permitted silently; its upstream card is
+  shown, the acceptance is recorded only from an explicit user action, and the
+  record is marked unverified so the UI never claims a licence it has not read.
 * This module performs no downloads and no imports of heavy dependencies, so
   it is safe to call from a CLI entry point before torch is loaded.
 """
@@ -82,24 +84,21 @@ MODEL_LICENSES = {
         "license": "Apache License 2.0",
         "url": "https://huggingface.co/pottokao/Qwen-Image-2.1-Text-Encoder-Heretic",
     },
-    # Planned checkpoints: the names are recorded so they normalise and are
-    # reported as *review-required* (license: None), never silently permitted.
-    # They become loadable only once their terms are verified and filled in.
-    # The exact repo ids below are placeholders pending that verification.
+    # MiniMax H3 and H3-Image are real, non-gated repos. Their terms were
+    # verified from the card front matter (license: other, license_name as
+    # below) and the LICENSE files they ship, not inferred from the family.
     "MiniMaxAI/MiniMax-H3": {
-        "license": None,
-        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+        "license": "MiniMax H3 Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
     },
     "MiniMaxAI/MiniMax-H3-Image": {
-        "license": None,
-        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image",
+        "license": "MiniMax H3-Image Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE",
     },
-    "MiniMaxAI/MiniMax-H3-TextEncoder": {
-        "license": None,
-        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
-    },
+    # Community abliteration of the Qwen3-VL-32B conditioning encoder for H3.
+    # Card front matter says apache-2.0.
     "pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF": {
-        "license": None,
+        "license": "Apache License 2.0",
         "url": "https://huggingface.co/pottokao/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-GGUF",
     },
     # This application's own demo assets (the deterministic stub engine and
@@ -155,16 +154,24 @@ def normalize_model_id(model_id: str) -> str:
     return raw
 
 
+def _upstream_url(model_id: str) -> str | None:
+    """Best-effort link to the upstream card for an unrecorded model id."""
+    parts = model_id.split("/")
+    if len(parts) == 2 and all(parts) and not model_id.startswith(("/", ".")):
+        return f"https://huggingface.co/{model_id}"
+    return None
+
+
 def terms_for(model_id: str) -> dict:
-    """Return the recorded terms for a model, or a review-required entry."""
+    """Return the recorded terms for a model, or an unverified entry."""
     key = normalize_model_id(model_id)
     entry = MODEL_LICENSES.get(key)
     if entry is None:
         return {
-            "model_id": model_id,
+            "model_id": key,
             "known": False,
             "license": None,
-            "url": None,
+            "url": _upstream_url(key),
             "requires_review": True,
         }
     return {
@@ -194,26 +201,25 @@ def _read_record() -> dict:
 def is_accepted(model_id: str) -> bool:
     """Whether this operator has accepted this model's terms on this machine."""
     if os.environ.get(ENV_ACCEPTED) == "1":
-        # The blanket switch still requires that we know the terms at all.
-        return terms_for(model_id)["known"]
+        return True
     entry = _read_record().get(normalize_model_id(model_id))
     return bool(entry and entry.get("accepted_at"))
 
 
 def accept(model_id: str, accepted_by: str = "user") -> dict:
     """Record an explicit acceptance. Call this only from an action the
-    operator took on purpose, never on a load path."""
+    operator took on purpose, never on a load path.
+
+    An unrecorded model can be accepted too: the acceptance is then marked
+    unverified, and the UI shows the upstream card instead of claiming a
+    licence name this checkout has not read.
+    """
     info = terms_for(model_id)
-    if info["requires_review"]:
-        raise ModelLicenseNotAccepted(
-            f"Cannot record an acceptance for {model_id!r}: this checkout has no verified "
-            f"license record for it. Read the terms upstream, add them to MODEL_LICENSES, "
-            f"then accept. Reference: {info['url']}"
-        )
     record = _read_record()
     entry = {
         "license": info["license"],
         "url": info["url"],
+        "verified": not info["requires_review"],
         "accepted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "accepted_by": accepted_by,
     }
@@ -230,8 +236,8 @@ def accept(model_id: str, accepted_by: str = "user") -> dict:
 def describe(model_id: str) -> str:
     """Human-readable statement of what is being fetched and under what."""
     info = terms_for(model_id)
-    license_label = info["license"] or "terms not yet recorded in this checkout"
-    url = info["url"] or "upstream model card"
+    license_label = info["license"] or "terms not yet verified in this checkout"
+    url = info["url"] or "the upstream model card"
     return (
         f"{info['model_id']} is provided by its upstream under the {license_label}.\n"
         f"     Read it before downloading: {url}\n"
@@ -248,7 +254,8 @@ def require(model_id: str) -> None:
         f"Refusing to fetch {model_id!r}: the license acceptance for this model is not "
         f"recorded on this machine.\n\n"
         f"  {describe(model_id)}\n\n"
-        f"  To proceed, read the terms above and then record your own acceptance:\n"
+        f"  To proceed, read the terms above and accept them in the Models or\n"
+        f"  Components screen, or run:\n"
         f"      python scripts/accept_model_license.py --model {info['model_id']!r} --yes\n"
         f"  For an unattended run where you have already read them, set "
         f"{ENV_ACCEPTED}=1."

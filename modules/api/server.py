@@ -637,10 +637,7 @@ def create_app() -> FastAPI:
                              _: None = Depends(require_token)) -> dict:
         from modules.runtime import model_access
 
-        try:
-            entry = model_access.accept(item.id, accepted_by="ui")
-        except model_access.ModelLicenseNotAccepted as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
+        entry = model_access.accept(item.id, accepted_by="ui")
         return {"id": item.id, "accepted": entry}
 
     @app.post("/v1/catalog/download")

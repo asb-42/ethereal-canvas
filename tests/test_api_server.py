@@ -91,13 +91,29 @@ def test_catalog_license_and_accept(monkeypatch, tmp_path):
     assert again["license"]["accepted"] is True
 
 
-def test_catalog_accept_rejects_review_required(monkeypatch, tmp_path):
+def test_catalog_accept_allows_reviewed_and_unverified_models(monkeypatch, tmp_path):
     from modules.runtime import model_access
 
     monkeypatch.setattr(model_access, "ACCEPTANCE_FILE", tmp_path / "acc.json")
+
+    # H3's terms are now verified, so its licence name is shown and accepts.
+    h3 = client.get("/v1/catalog/license?id=MiniMaxAI/MiniMax-H3",
+                    headers=AUTH).json()
+    assert "MiniMax" in h3["license"]["name"]
+    assert client.post("/v1/catalog/accept", headers=AUTH,
+                       json={"id": "MiniMaxAI/MiniMax-H3"}).status_code == 200
+
+    # An unlisted model is not a dead end: it can be accepted explicitly and
+    # the record says the licence name was not verified here.
+    unknown = client.get("/v1/catalog/license?id=someone/unlisted", headers=AUTH).json()
+    assert unknown["license"]["known"] is False
+    assert unknown["license"]["url"].endswith("someone/unlisted")
     r = client.post("/v1/catalog/accept", headers=AUTH,
-                    json={"id": "MiniMaxAI/MiniMax-H3"})
-    assert r.status_code == 409
+                    json={"id": "someone/unlisted"})
+    assert r.status_code == 200, r.text
+    assert r.json()["accepted"]["verified"] is False
+    assert client.get("/v1/catalog/license?id=someone/unlisted",
+                      headers=AUTH).json()["license"]["accepted"] is True
 
 
 def test_spa_is_served_when_built():

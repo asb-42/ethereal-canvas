@@ -81,14 +81,21 @@ function poll(): void {
         {{ props.license.name }}
       </a>
     </div>
-    <div v-else class="muted">terms not recorded</div>
+    <div v-else-if="props.license.url">
+      <a :href="props.license.url" target="_blank" rel="noopener">upstream model card ↗</a>
+    </div>
+    <div v-else class="muted">no upstream link known</div>
 
     <div class="row" style="gap: 0.35rem; margin-top: 0.25rem; align-items: center">
       <Tag v-if="present" value="on disk" severity="success" />
-      <Tag v-else-if="props.license.accepted" value="accepted" severity="info" />
-      <Tag v-else-if="props.license.requires_review" value="review required" severity="warn" />
+      <Tag
+        v-else-if="props.license.accepted"
+        :value="props.license.requires_review ? 'accepted (unverified)' : 'accepted'"
+        :severity="props.license.requires_review ? 'warn' : 'info'"
+      />
+      <Tag v-else-if="props.license.requires_review" value="terms unverified" severity="warn" />
       <Button
-        v-if="props.license.known && !props.license.accepted"
+        v-if="!props.license.accepted"
         label="Accept"
         size="small"
         @click="accept"
@@ -102,6 +109,10 @@ function poll(): void {
         @click="download"
       />
     </div>
+    <small v-if="props.license.requires_review && !props.license.accepted" class="muted">
+      This checkout has no verified licence name. Read the upstream card first; accepting
+      records that you did, and is marked unverified.
+    </small>
     <small v-if="status" class="muted">{{ status }}</small>
     <small v-if="error" style="color: var(--p-red-400)">{{ error }}</small>
   </div>

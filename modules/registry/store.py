@@ -28,10 +28,17 @@ _LOCAL_OVERRIDE = _REPO_ROOT / "config" / "registry.local.yaml"
 
 
 def license_permitted(license_key: str) -> bool:
-    """Whether the licence gate would allow loading this checkpoint at all."""
+    """Whether the licence gate allows this checkpoint to be used.
+
+    A verified upstream licence is enough; otherwise an explicit, recorded
+    acceptance (the UI's Accept action) unlocks it, so an unlisted LoRA or a
+    newer checkpoint does not require editing this repository first.
+    """
     from modules.runtime import model_access
     info = model_access.terms_for(license_key)
-    return bool(info.get("known") and not info.get("requires_review"))
+    if info.get("known") and not info.get("requires_review"):
+        return True
+    return model_access.is_accepted(license_key)
 
 
 def license_info(license_key: str) -> dict:

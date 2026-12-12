@@ -2,9 +2,9 @@
 """
 Record or inspect a model license acceptance.
 
-This is the only supported way to unlock weight downloads, and it is meant to
-be run by a person who has just read the terms. Run it without --yes to see
-what would be agreed to without recording anything.
+The Vue UI (Models / Components) does this too; the script exists for headless
+machines. Run it without --yes to see what would be agreed to without recording
+anything.
 
 Examples:
     python scripts/accept_model_license.py --list
@@ -34,15 +34,15 @@ def print_terms(model_id: str) -> None:
     """Print where the terms live and whether this machine has accepted them."""
     info = terms_for(model_id)
     state = "accepted" if is_accepted(model_id) else "NOT accepted"
-    license_label = info["license"] or "not recorded in this checkout"
+    license_label = info["license"] or "not verified in this checkout"
     print(f"model      : {info['model_id']}")
     print(f"license    : {license_label}")
     print(f"terms at   : {info['url']}")
     print(f"status     : {state}")
     if info["requires_review"]:
-        print("\nThis checkout has no verified license record for this model, so it")
-        print("cannot be unlocked from here. Add the record to MODEL_LICENSES once")
-        print("you have read the terms upstream.")
+        print("\nThis checkout has no verified license name for this model. Read the")
+        print("upstream card linked above; accepting it records the decision locally")
+        print("and marks the entry unverified.")
 
 
 def write_record(record: dict) -> None:

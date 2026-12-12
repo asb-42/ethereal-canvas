@@ -10,15 +10,38 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+#: Files that indicate real weights rather than config-only trees.
+_WEIGHT_SUFFIXES = (".safetensors", ".bin", ".ckpt", ".pth", ".gguf")
+
+#: Below this a "shard" is almost certainly a stub from an interrupted fetch.
+_WEIGHT_FLOOR = 1 * 1024 ** 3
+
+
 def model_present(model_id: str) -> bool:
     """Whether a usable checkpoint for ``model_id`` is already on disk.
 
-    Uses the same check the loaders use: a snapshot with real shards, not just
-    configs a partial fetch left behind.
+    First asks the loaders' own check (a diffusers/transformers snapshot with
+    real shards). Repos whose weights sit below a subdirectory (H3's ``FL2VA``)
+    or that ship as a single GGUF have no such root, so fall back to a scan for
+    a weight file of plausible size anywhere in the model's cache directory.
     """
     from modules.backends.prompt_rewriter import _local_snapshot
+    from modules.runtime.paths import model_cache_dir_for
 
-    return _local_snapshot(model_id, require_weights=True) is not None
+    if _local_snapshot(model_id, require_weights=True) is not None:
+        return True
+    cache = model_cache_dir_for(model_id)
+    if not cache.is_dir():
+        return False
+    for path in cache.rglob("*"):
+        if not path.is_file() or not path.name.endswith(_WEIGHT_SUFFIXES):
+            continue
+        try:
+            if path.stat().st_size >= _WEIGHT_FLOOR:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def download_model(model_id: str, *,
