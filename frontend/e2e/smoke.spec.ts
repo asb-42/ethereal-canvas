@@ -45,6 +45,13 @@ test('components view lists registry components', async ({ page }) => {
   await expect(page.getByText('demo-lora-a').first()).toBeVisible()
 })
 
+test('model manager view loads without scanning', async ({ page }) => {
+  await page.goto('/#/model-manager')
+  await expect(page.getByText('Models already on this machine')).toBeVisible()
+  await expect(page.getByTestId('scan-btn')).toBeVisible()
+  await expect(page.getByText('candidates')).toBeVisible()
+})
+
 test('assets view lists a generated asset', async ({ page }) => {
   await page.goto('/')
   await page.locator('textarea').first().fill('asset shelf test')

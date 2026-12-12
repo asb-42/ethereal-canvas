@@ -4,6 +4,7 @@ import GenerateView from '../views/GenerateView.vue'
 import EditView from '../views/EditView.vue'
 import JobsView from '../views/JobsView.vue'
 import ModelsView from '../views/ModelsView.vue'
+import ModelManagerView from '../views/ModelManagerView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import VideoView from '../views/VideoView.vue'
@@ -19,6 +20,7 @@ export default createRouter({
     { path: '/edit', name: 'edit', component: EditView },
     { path: '/jobs', name: 'jobs', component: JobsView },
     { path: '/models', name: 'models', component: ModelsView },
+    { path: '/model-manager', name: 'model-manager', component: ModelManagerView },
     { path: '/assets', name: 'assets', component: AssetsView },
     { path: '/components', name: 'components', component: ComponentsView },
     { path: '/video', name: 'video', component: VideoView },

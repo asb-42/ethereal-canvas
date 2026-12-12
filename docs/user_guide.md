@@ -16,6 +16,12 @@ The same actions exist as scripts
 (`scripts/accept_model_license.py`, `scripts/download_models.py`) for headless
 machines.
 
+If this machine already has the weights (Hugging Face cache, ComfyUI, another
+studio, `~/models`), do **not** download them again: open **Model Manager**, add
+those directories, press **Scan**, then **Link** the models you need. Linking is
+a symlink; the bytes stay in place. Accepting the terms is one click per model
+and does not download anything. See `docs/model_manager.md`.
+
 ## Launch
 
 ```bash

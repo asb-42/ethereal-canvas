@@ -16,6 +16,38 @@ export interface JobResult {
   files?: { filename: string; kind: string; mime: string; asset_id?: string }[]
 }
 
+export interface FoundModel {
+  id: string
+  path: string
+  layout: string
+  size: number
+  kind: string
+  adopted: boolean
+  duplicate_of: string | null
+  license?: LicenseInfo | null
+}
+
+export interface AdoptedModel {
+  id: string
+  source: string
+  link: string
+  layout: string
+  kind: string
+}
+
+export interface ModelManagerState {
+  store: string
+  roots: string[]
+  adopted: Record<string, AdoptedModel>
+}
+
+export interface ModelScanResult {
+  roots: string[]
+  models: FoundModel[]
+  duplicates: { id: string; paths: string[]; size?: number }[]
+  truncated: boolean
+}
+
 export interface Job {
   id: string
   task: string

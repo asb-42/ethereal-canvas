@@ -15,6 +15,7 @@ const items = [
   { label: 'Edit', command: () => router.push('/edit') },
   { label: 'Jobs', command: () => router.push('/jobs') },
   { label: 'Models', command: () => router.push('/models') },
+  { label: 'Model Manager', command: () => router.push('/model-manager') },
   { label: 'Assets', command: () => router.push('/assets') },
   { label: 'Components', command: () => router.push('/components') },
   { label: 'Video', command: () => router.push('/video') },

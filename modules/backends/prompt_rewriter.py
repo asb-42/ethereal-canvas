@@ -113,6 +113,15 @@ def _local_snapshot(model_id: str, require_weights: bool = False) -> Optional[Pa
     config calls that ready and then fails inside from_pretrained.
     """
     from modules.runtime import paths
+    from modules.runtime import model_store
+
+    # An adopted link or a store entry is authoritative; the legacy per-model
+    # cache scan below is kept for trees written before the manager existed.
+    resolved = model_store.resolve(model_id)
+    if resolved is not None and resolved.path.is_dir():
+        if _is_checkpoint_root(resolved.path) and (
+                not require_weights or _has_weights(resolved.path)):
+            return resolved.path
 
     root = paths.model_cache_dir_for(model_id)
     if not root.is_dir():

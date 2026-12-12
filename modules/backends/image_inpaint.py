@@ -130,11 +130,19 @@ class ImageInpaintBackend:
 
             try:
 
+                from modules.runtime import model_store
+
+                source, extra = model_store.pretrained_target(
+
+                    self.model_name, self.cache_dir
+
+                )
+
                 pipeline = cls.from_pretrained(
 
-                    self.model_name,
+                    source,
 
-                    cache_dir=str(self.cache_dir),
+                    **extra,
 
                     **kwargs
 

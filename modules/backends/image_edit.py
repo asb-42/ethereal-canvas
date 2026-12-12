@@ -85,9 +85,12 @@ class ImageEditBackend:
             # Define loading function for memory manager
             def load_edit_model(**kwargs):
                 from diffusers import QwenImageEditPipeline
+                from modules.runtime import model_store
+                source, extra = model_store.pretrained_target(
+                    self.model_name, self.cache_dir)
                 return QwenImageEditPipeline.from_pretrained(
-                    self.model_name,
-                    cache_dir=str(self.cache_dir),
+                    source,
+                    **extra,
                     **kwargs
                 )
             
@@ -141,9 +144,12 @@ class ImageEditBackend:
             try:
                 import os
                 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:128"
+                from modules.runtime import model_store
+                source, extra = model_store.pretrained_target(
+                    self.model_name, self.cache_dir)
                 self.pipeline = QwenImageEditPipeline.from_pretrained(
-                    self.model_name,
-                    cache_dir=str(self.cache_dir),
+                    source,
+                    **extra,
                     torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
                     use_safetensors=True,
                     low_cpu_mem_usage=True
@@ -185,9 +191,12 @@ class ImageEditBackend:
         
         try:
             # Load the image editing pipeline using QwenImageEditPipeline
+            from modules.runtime import model_store
+            source, extra = model_store.pretrained_target(
+                self.model_name, self.cache_dir)
             self.pipeline = QwenImageEditPipeline.from_pretrained(
-                self.model_name,
-                cache_dir=str(self.cache_dir),
+                source,
+                **extra,
                 torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
                 use_safetensors=True
             )

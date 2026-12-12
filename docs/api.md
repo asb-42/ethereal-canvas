@@ -50,6 +50,13 @@ the port leaves localhost. Interactive docs at `/docs` (OpenAPI at
 | POST | `/v1/catalog/accept` | Bearer | record acceptance of those terms (the UI's Accept button) |
 | POST | `/v1/catalog/download` | Bearer | start a background weight download (licence must be accepted) |
 | GET | `/v1/catalog/download` | Bearer | download state for `?id=` (`idle|downloading|done|error`, `present`) |
+| GET | `/v1/model-manager` | Bearer | store path, discovery roots and adopted links |
+| POST | `/v1/model-manager/roots` | Bearer | add a directory to scan (`{"path": "…"}`) |
+| DELETE | `/v1/model-manager/roots?path=…` | Bearer | remove a discovery root |
+| POST | `/v1/model-manager/scan` | Bearer | read-only scan for existing checkpoints + duplicates |
+| POST | `/v1/model-manager/adopt` | Bearer | symlink a found checkpoint into the store (`{id, path, layout?, kind?}`) |
+| POST | `/v1/model-manager/unadopt` | Bearer | remove an adopted symlink (never the source bytes) |
+| GET | `/v1/model-manager/status?id=…` | Bearer | whether an id resolves and where |
 
 \* SSE cannot send an `Authorization` header from a browser `EventSource`, so
 `/v1/jobs/{id}/events` also accepts `?token=<token>`.

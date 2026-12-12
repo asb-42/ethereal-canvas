@@ -29,9 +29,11 @@ Video (MiniMax H3) is scaffolded and treated as a first-class modality.
 - The pinned `.venv-qi21` environment: `./scripts/setup_qi21_env.sh`.
 - Upstream weight licences accepted per machine. The **Models** and
   **Components** screens show each upstream licence and its terms and offer
-  *Accept* + *Download*; `scripts/accept_model_license.py` and
-  `scripts/download_models.py` remain available for headless setups.
-  Weights are fetched separately and never redistributed here.
+  *Accept*; **Model Manager** links weights that are already on the machine
+  (Hugging Face cache, ComfyUI, …) by symlink instead of downloading them.
+  `scripts/accept_model_license.py` and `scripts/download_models.py` remain
+  available for headless setups. Weights are fetched separately and never
+  redistributed here.
 - Node.js ≥ 22 only to **rebuild** the frontend; the committed
   `frontend/dist` runs without it.
 
@@ -83,6 +85,7 @@ tests/     Python suite (backend, API, assets, engine, composition)
 - `docs/user_guide.md` — operation, costs, troubleshooting.
 - `docs/developer_guide.md` — module map and how to extend.
 - `docs/api.md` — the REST/SSE API for AI/agentic clients.
+- `docs/model_manager.md` — reusing weights that already exist on the machine.
 - `docs/plans/` — the implementation plan and status (M0–M6).
 
 ## License

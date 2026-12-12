@@ -492,6 +492,21 @@ class CatalogItem(BaseModel):
     id: str = Field(min_length=1)
 
 
+class SourceRoot(BaseModel):
+    """A directory to scan for existing checkpoints."""
+
+    path: str = Field(min_length=1)
+
+
+class AdoptRequest(BaseModel):
+    """Link a discovered checkpoint into the central store."""
+
+    id: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    layout: str = ""
+    kind: str = "model"
+
+
 # ---------------------------------------------------------------- helpers
 
 
@@ -654,6 +669,81 @@ def create_app() -> FastAPI:
         snapshot = dict(state)
         snapshot["present"] = bool(state.get("present")) or _item_present(id)
         return snapshot
+
+    # ---------------------------------------------------------- model store
+    @app.get("/v1/model-manager")
+    async def model_manager(_: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_store
+
+        return {
+            "store": str(model_store.STORE_ROOT),
+            "roots": model_store.roots(),
+            "adopted": model_store.adopted(),
+        }
+
+    @app.post("/v1/model-manager/roots")
+    async def model_manager_add_root(root: SourceRoot,
+                                     _: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_store
+
+        try:
+            roots = model_store.add_root(root.path)
+        except model_store.ModelStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"roots": roots}
+
+    @app.delete("/v1/model-manager/roots")
+    async def model_manager_remove_root(path: str = Query(...),
+                                        _: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_store
+
+        return {"roots": model_store.remove_root(path)}
+
+    @app.post("/v1/model-manager/scan")
+    async def model_manager_scan(_: None = Depends(require_token)) -> dict:
+        """Scan the configured roots. Read-only and metadata-only; no hashing."""
+        import asyncio
+
+        from modules.registry import license_info
+        from modules.runtime import model_store
+
+        result = await asyncio.to_thread(model_store.scan)
+        for model in result["models"]:
+            try:
+                model["license"] = license_info(model["id"])
+            except Exception:
+                model["license"] = None
+        return result
+
+    @app.post("/v1/model-manager/adopt")
+    async def model_manager_adopt(item: AdoptRequest,
+                                  _: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_store
+
+        try:
+            entry = model_store.adopt(item.id, item.path, layout=item.layout,
+                                      kind=item.kind)
+        except model_store.AdoptConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except model_store.ModelStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"adopted": entry, "status": model_store.status(item.id)}
+
+    @app.post("/v1/model-manager/unadopt")
+    async def model_manager_unadopt(item: CatalogItem,
+                                    _: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_store
+
+        removed = model_store.unadopt(item.id)
+        return {"id": item.id, "removed": removed,
+                "status": model_store.status(item.id)}
+
+    @app.get("/v1/model-manager/status")
+    async def model_manager_status(id: str = Query(...),
+                                   _: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_store
+
+        return model_store.status(id)
 
     # --------------------------------------------------------------- jobs
     @app.post("/v1/jobs", status_code=202)

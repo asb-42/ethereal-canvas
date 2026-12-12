@@ -6,6 +6,8 @@ import type {
   ImageResult,
   Job,
   LicenseInfo,
+  ModelManagerState,
+  ModelScanResult,
   Registry,
 } from './types'
 
@@ -182,6 +184,41 @@ export const api = {
 
   catalogDownloadStatus: (id: string) =>
     request<DownloadStatus>(`/v1/catalog/download${query({ id })}`),
+
+  // --------------------------------------------------------- model manager
+  modelManager: () => request<ModelManagerState>('/v1/model-manager'),
+
+  modelManagerAddRoot: (path: string) =>
+    request<{ roots: string[] }>('/v1/model-manager/roots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    }),
+
+  modelManagerRemoveRoot: (path: string) =>
+    request<{ roots: string[] }>(`/v1/model-manager/roots${query({ path })}`, {
+      method: 'DELETE',
+    }),
+
+  modelManagerScan: () =>
+    request<ModelScanResult>('/v1/model-manager/scan', { method: 'POST' }),
+
+  modelManagerAdopt: (item: { id: string; path: string; layout?: string; kind?: string }) =>
+    request<{ adopted: Record<string, unknown>; status: Record<string, unknown> }>(
+      '/v1/model-manager/adopt',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      },
+    ),
+
+  modelManagerUnadopt: (id: string) =>
+    request<{ id: string; removed: boolean }>('/v1/model-manager/unadopt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }),
 
   assetLineage: (id: string) =>
     request<AssetLineage>(`/v1/assets/${id}/lineage`),

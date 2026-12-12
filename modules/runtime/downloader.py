@@ -10,53 +10,42 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-#: Files that indicate real weights rather than config-only trees.
-_WEIGHT_SUFFIXES = (".safetensors", ".bin", ".ckpt", ".pth", ".gguf")
-
-#: Below this a "shard" is almost certainly a stub from an interrupted fetch.
-_WEIGHT_FLOOR = 1 * 1024 ** 3
-
 
 def model_present(model_id: str) -> bool:
     """Whether a usable checkpoint for ``model_id`` is already on disk.
 
-    First asks the loaders' own check (a diffusers/transformers snapshot with
-    real shards). Repos whose weights sit below a subdirectory (H3's ``FL2VA``)
-    or that ship as a single GGUF have no such root, so fall back to a scan for
-    a weight file of plausible size anywhere in the model's cache directory.
+    Delegates to the model store, so a checkpoint adopted from another app's
+    cache counts just like a downloaded one; nothing is fetched.
     """
-    from modules.backends.prompt_rewriter import _local_snapshot
-    from modules.runtime.paths import model_cache_dir_for
+    from modules.runtime import model_store
 
-    if _local_snapshot(model_id, require_weights=True) is not None:
-        return True
-    cache = model_cache_dir_for(model_id)
-    if not cache.is_dir():
-        return False
-    for path in cache.rglob("*"):
-        if not path.is_file() or not path.name.endswith(_WEIGHT_SUFFIXES):
-            continue
-        try:
-            if path.stat().st_size >= _WEIGHT_FLOOR:
-                return True
-        except OSError:
-            continue
-    return False
+    return model_store.model_present(model_id, require_weights=True)
 
 
 def download_model(model_id: str, *,
                    log: Optional[Callable[[str], None]] = None) -> bool:
-    """Fetch ``model_id`` into its cache directory; return True if usable."""
-    from modules.runtime import model_access
-    from modules.runtime.paths import model_cache_dir_for
+    """Fetch ``model_id`` into its cache directory; return True if usable.
 
-    model_access.require(model_id)  # licence gate: raises if not accepted
-    cache = model_cache_dir_for(model_id)
-    cache.mkdir(parents=True, exist_ok=True)
+    Checks the store first: if the model is already adopted or downloaded,
+    there is nothing to fetch. This is what keeps a 600 GB H3 tree from being
+    downloaded a second time just because the store entry was created by the
+    model manager instead of this function.
+    """
+    from modules.runtime import model_access
+    from modules.runtime import model_store
+    from modules.runtime.paths import model_cache_dir_for
 
     def say(message: str) -> None:
         if log:
             log(message)
+
+    if model_store.model_present(model_id, require_weights=True):
+        say(f"already present: {model_id}")
+        return True
+
+    model_access.require(model_id)  # licence gate: raises if not accepted
+    cache = model_cache_dir_for(model_id)
+    cache.mkdir(parents=True, exist_ok=True)
 
     try:
         from huggingface_hub import snapshot_download

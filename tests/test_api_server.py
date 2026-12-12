@@ -7,6 +7,7 @@ so these run anywhere without weights or a GPU.
 import io
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -114,6 +115,44 @@ def test_catalog_accept_allows_reviewed_and_unverified_models(monkeypatch, tmp_p
     assert r.json()["accepted"]["verified"] is False
     assert client.get("/v1/catalog/license?id=someone/unlisted",
                       headers=AUTH).json()["license"]["accepted"] is True
+
+
+def test_model_manager_scans_and_links(tmp_path, monkeypatch):
+    from modules.runtime import model_store
+
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(model_store, "STORE_ROOT", store)
+    monkeypatch.setattr(model_store, "SOURCES_FILE", tmp_path / "sources.json")
+
+    repo = tmp_path / "hub" / "models--Acme--Widget"
+    snap = repo / "snapshots" / "abc123"
+    snap.mkdir(parents=True)
+    (snap / "model_index.json").write_text("{}")
+    weight = snap / "transformer" / "diffusion_pytorch_model.safetensors"
+    weight.parent.mkdir()
+    with weight.open("wb") as handle:
+        handle.truncate(1024 ** 3 + 1)
+
+    assert client.post("/v1/model-manager/roots", headers=AUTH,
+                       json={"path": str(tmp_path / "hub")}).status_code == 200
+    scan = client.post("/v1/model-manager/scan", headers=AUTH).json()
+    found = next(m for m in scan["models"] if m["id"] == "Acme/Widget")
+    assert found["layout"] == "hf"
+    assert found["license"]["known"] is False
+
+    adopted = client.post("/v1/model-manager/adopt", headers=AUTH,
+                          json={"id": "Acme/Widget", "path": found["path"]})
+    assert adopted.status_code == 200, adopted.text
+    assert Path(adopted.json()["adopted"]["link"]).is_symlink()
+
+    state = client.get("/v1/model-manager", headers=AUTH).json()
+    assert "Acme/Widget" in state["adopted"]
+
+    removed = client.post("/v1/model-manager/unadopt", headers=AUTH,
+                          json={"id": "Acme/Widget"})
+    assert removed.status_code == 200
+    assert removed.json()["removed"] is True
 
 
 def test_spa_is_served_when_built():

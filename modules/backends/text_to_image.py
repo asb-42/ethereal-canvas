@@ -214,9 +214,12 @@ class TextToImageBackend(GenerationBackend):
             
             # Define loading function for memory manager
             def load_qwen_model(**kwargs):
+                from modules.runtime import model_store
+                source, extra = model_store.pretrained_target(
+                    self.model_name, QWEN_T2I_CACHE)
                 return QwenImagePipeline.from_pretrained(
-                    self.model_name,
-                    cache_dir=str(QWEN_T2I_CACHE),
+                    source,
+                    **extra,
                     **kwargs
                 )
             
@@ -280,9 +283,12 @@ class TextToImageBackend(GenerationBackend):
             # Try sequential offload first
             try:
                 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:128"
+                from modules.runtime import model_store
+                source, extra = model_store.pretrained_target(
+                    self.model_name, QWEN_T2I_CACHE)
                 self.pipeline = QwenImagePipeline.from_pretrained(
-                    self.model_name,
-                    cache_dir=str(QWEN_T2I_CACHE),
+                    source,
+                    **extra,
                     torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
                     use_safetensors=True,
                     low_cpu_mem_usage=True
@@ -341,18 +347,21 @@ class TextToImageBackend(GenerationBackend):
                 "torch_dtype": torch.float16 if self.device == "cuda" else torch.float32,
                 "use_safetensors": True,
             }
+            from modules.runtime import model_store
+            source, extra = model_store.pretrained_target(
+                self.model_name, QWEN_T2I_CACHE)
             
             if 'QwenImagePipeline' in globals():
                 self.pipeline = QwenImagePipeline.from_pretrained(
-                    self.model_name,
-                    cache_dir=str(QWEN_T2I_CACHE),
+                    source,
+                    **extra,
                     **load_kwargs
                 )
             else:
                 from diffusers import DiffusionPipeline
                 self.pipeline = DiffusionPipeline.from_pretrained(
-                    self.model_name,
-                    cache_dir=str(QWEN_T2I_CACHE),
+                    source,
+                    **extra,
                     **load_kwargs
                 )
             

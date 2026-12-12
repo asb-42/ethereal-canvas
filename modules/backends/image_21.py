@@ -121,18 +121,22 @@ class QwenImage21Backend:
                 f"and launch with EC_PYTHON=.venv-qi21 ./scripts/run.sh")
 
         logger.info(f"Loading {PIPELINE_CLASS} {self.model_name}")
-        # cache_dir is what makes a pre-fetched checkpoint count. Every sibling
-        # backend passes it; without it from_pretrained resolves the repo id
-        # against the ambient hub cache, so a weights tree placed under
-        # models/Qwen-Image-2.1 is invisible and the load silently re-fetches
-        # ~31 GiB over the network instead of using what is already on disk.
         from modules.runtime.paths import model_cache_dir_for
+        from modules.backends.prompt_rewriter import _local_snapshot
 
         cache_dir = model_cache_dir_for(self.model_name)
-        if cache_dir.is_dir():
-            logger.info(f"using local weights at {cache_dir}")
-        self.pipeline = pipeline_class.from_pretrained(
-            self.model_name, cache_dir=str(cache_dir), torch_dtype=self.dtype)
+        local = _local_snapshot(self.model_name, require_weights=True)
+        if local is not None:
+            # The model manager may have adopted a checkpoint from another
+            # app's cache; open that tree directly instead of asking the hub.
+            logger.info(f"using adopted/local weights at {local}")
+            self.pipeline = pipeline_class.from_pretrained(
+                str(local), torch_dtype=self.dtype, local_files_only=True)
+        else:
+            if cache_dir.is_dir():
+                logger.info(f"using local weights at {cache_dir}")
+            self.pipeline = pipeline_class.from_pretrained(
+                self.model_name, cache_dir=str(cache_dir), torch_dtype=self.dtype)
         self.pipeline = self.pipeline.to(self.device)
 
         # The DiT attention path is the sharpest memory spike on a single GPU.
