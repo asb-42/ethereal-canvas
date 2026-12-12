@@ -97,6 +97,9 @@ class QwenImage21Backend:
         # feature is switched on. Kept here rather than module-global so two
         # backends do not silently share a GPU resident 9B.
         self._prompt_rewriter = None
+        # Outcome of the most recent rewrite, for the job result and asset
+        # metadata: {"original": str, "rewritten": str, "wh_ratio": str|None}.
+        self.last_prompt_rewrite = None
 
     # ------------------------------------------------------------------ load
     def load(self) -> bool:
@@ -292,6 +295,7 @@ class QwenImage21Backend:
         """
         from modules.backends import prompt_rewriter as pr
 
+        self.last_prompt_rewrite = None
         active = force if force is not None else pr.rewriter_enabled()
         if not active:
             return prompt, width, height
@@ -300,7 +304,9 @@ class QwenImage21Backend:
         if not rw.available:
             logger.warning(
                 f"prompt rewriter enabled but {rw.model_id} is not on disk; "
-                f"generating from the prompt as written")
+                f"generating from the prompt as written. Fetch it from Models "
+                f"/ Components or: python scripts/download_models.py --model "
+                f"{rw.model_id}")
             return prompt, width, height
 
         result = rw.rewrite(prompt)
@@ -315,9 +321,16 @@ class QwenImage21Backend:
         if result is None:
             return prompt, width, height
 
+        self.last_prompt_rewrite = {
+            "original": prompt,
+            "rewritten": result.prompt,
+            "wh_ratio": result.wh_ratio,
+        }
+        preview = result.prompt if len(result.prompt) <= 200 \
+            else result.prompt[:200] + "…"
         logger.info(
             f"prompt rewritten ({len(result.prompt)} chars, "
-            f"ratio={result.wh_ratio or 'none'})")
+            f"ratio={result.wh_ratio or 'none'}): {preview}")
         if width is None and height is None and result.width:
             return result.prompt, result.width, result.height
         return result.prompt, width, height

@@ -15,6 +15,7 @@ from .schema import (
 from .store import (
     Registry,
     default_registry,
+    license_info,
     license_permitted,
     reset_default_registry,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "RegistryError",
     "Registry",
     "default_registry",
+    "license_info",
     "license_permitted",
     "reset_default_registry",
 ]

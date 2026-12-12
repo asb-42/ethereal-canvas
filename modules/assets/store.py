@@ -265,6 +265,9 @@ class AssetStore:
     def stats(self) -> dict:
         return self.index.stats()
 
+    def distinct_tags(self, q: Optional[str] = None, limit: int = 200) -> list[str]:
+        return self.index.distinct_tags(q=q, limit=limit)
+
     def add_tag(self, asset_id: str, tag: str) -> None:
         self.index.add_tag(asset_id, tag)
 

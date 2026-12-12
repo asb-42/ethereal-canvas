@@ -38,6 +38,7 @@ import json
 import logging
 import mimetypes
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -146,6 +147,46 @@ def reset_asset_store_for_tests() -> None:
     """Drop the cached asset store (tests only)."""
     global _asset_store
     _asset_store = None
+
+
+# ---------------------------------------------------------------- downloads
+_downloads: dict[str, dict] = {}
+_downloads_lock = threading.Lock()
+
+
+def _item_present(item_id: str) -> bool:
+    try:
+        from modules.runtime.downloader import model_present
+        return model_present(item_id)
+    except Exception:
+        return False
+
+
+def _start_download(item_id: str) -> dict:
+    """Start (or return) a background weight download for a catalog item."""
+    with _downloads_lock:
+        existing = _downloads.get(item_id)
+        if existing and existing.get("status") == "downloading":
+            return existing
+        state = {"id": item_id, "status": "downloading",
+                 "message": "starting…", "present": False,
+                 "started": time.time()}
+        _downloads[item_id] = state
+
+    def work() -> None:
+        try:
+            from modules.runtime.downloader import download_model
+            ok = download_model(item_id, log=lambda m: state.update(message=m))
+            state["status"] = "done" if ok else "error"
+            state["present"] = ok
+            state["message"] = "complete" if ok else "incomplete"
+        except Exception as exc:  # noqa: BLE001  (report, don't crash)
+            state["status"] = "error"
+            state["message"] = str(exc)
+
+    threading.Thread(target=work, daemon=True,
+                     name=f"download-{item_id}").start()
+    return state
 
 
 # ---------------------------------------------------------------- job queue
@@ -323,17 +364,30 @@ def _job_runner(job: Any, progress: Any) -> dict:
     store = get_asset_store()
     model_id = getattr(
         adapter, "edit_model" if job.task in ("edit", "compose") else "t2i_model", None)
+    parameters = _job_parameters(job, engine="diffusers", model_id=model_id)
+    rewrite = None
+    if job.task not in ("edit", "compose") and hasattr(adapter, "last_prompt_rewrite"):
+        rewrite = adapter.last_prompt_rewrite()
+        if rewrite and rewrite.get("rewritten"):
+            # The image came from the expanded prompt; keep both so an asset
+            # can be reproduced either from what the user typed or exactly.
+            parameters["prompt_effective"] = rewrite["rewritten"]
+            if rewrite.get("wh_ratio"):
+                parameters["wh_ratio"] = rewrite["wh_ratio"]
     record = store.ingest_file(
         Path(str(out)), kind="image",
-        parameters=_job_parameters(job, engine="diffusers", model_id=model_id),
+        parameters=parameters,
         lineage=spec.get("lineage") or (), source=f"job:{job.id}")
-    return {
+    result = {
         "path": str(out),
         "filename": record.filename,
         "asset_id": record.id,
         "files": [{"filename": record.filename, "kind": record.kind,
                    "mime": record.mime, "asset_id": record.id}],
     }
+    if rewrite:
+        result["prompt_rewrite"] = rewrite
+    return result
 
 
 async def _ensure_manager() -> JobManager:
@@ -430,6 +484,12 @@ class AssetPatch(BaseModel):
     add_tags: list[str] = Field(default_factory=list)
     remove_tags: list[str] = Field(default_factory=list)
     pinned: Optional[bool] = None
+
+
+class CatalogItem(BaseModel):
+    """A model or component id to accept/download from the registry."""
+
+    id: str = Field(min_length=1)
 
 
 # ---------------------------------------------------------------- helpers
@@ -558,6 +618,45 @@ def create_app() -> FastAPI:
         payload["loaded"] = loaded
         payload["registry"] = registry
         return payload
+
+    # ------------------------------------------------------------- catalog
+    @app.get("/v1/catalog/license")
+    async def catalog_license(id: str = Query(...),
+                              _: None = Depends(require_token)) -> dict:
+        from modules.registry import license_info
+        from modules.runtime import model_access
+
+        try:
+            describe = model_access.describe(id)
+        except Exception:
+            describe = None
+        return {"id": id, "license": license_info(id), "describe": describe}
+
+    @app.post("/v1/catalog/accept")
+    async def catalog_accept(item: CatalogItem,
+                             _: None = Depends(require_token)) -> dict:
+        from modules.runtime import model_access
+
+        try:
+            entry = model_access.accept(item.id, accepted_by="ui")
+        except model_access.ModelLicenseNotAccepted as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        return {"id": item.id, "accepted": entry}
+
+    @app.post("/v1/catalog/download")
+    async def catalog_start_download(item: CatalogItem,
+                                     _: None = Depends(require_token)) -> dict:
+        return _start_download(item.id)
+
+    @app.get("/v1/catalog/download")
+    async def catalog_download_status(id: str = Query(...),
+                                      _: None = Depends(require_token)) -> dict:
+        state = _downloads.get(id)
+        if state is None:
+            return {"id": id, "status": "idle", "present": _item_present(id)}
+        snapshot = dict(state)
+        snapshot["present"] = bool(state.get("present")) or _item_present(id)
+        return snapshot
 
     # --------------------------------------------------------------- jobs
     @app.post("/v1/jobs", status_code=202)
@@ -842,6 +941,13 @@ def create_app() -> FastAPI:
     @app.get("/v1/assets/stats")
     async def asset_stats(_: None = Depends(require_token)) -> dict:
         return get_asset_store().stats()
+
+    @app.get("/v1/assets/tags")
+    async def asset_tags(
+        q: Optional[str] = Query(default=None),
+        _: None = Depends(require_token),
+    ) -> dict:
+        return {"tags": get_asset_store().distinct_tags(q=q)}
 
     @app.get("/v1/assets/export")
     async def export_assets(_: None = Depends(require_token)) -> FileResponse:

@@ -77,6 +77,18 @@ def test_tags_and_filter(store: AssetStore):
     assert store.get(record.id)["tags"] == ["landscape"]
 
 
+def test_search_matches_tags_and_substrings(store: AssetStore):
+    record = store.ingest_bytes(_png(), kind="image", mime="image/png",
+                                parameters={"prompt": "portrait"})
+    store.add_tag(record.id, "Redhead")
+    # the free-text query matches tag substrings, not only prompts
+    assert [r["id"] for r in store.list(q="Red")[0]] == [record.id]
+    assert [r["id"] for r in store.list(q="head")[0]] == [record.id]
+    # the dedicated tag filter is substring too
+    assert [r["id"] for r in store.list(tag="Red")[0]] == [record.id]
+    assert store.distinct_tags(q="red") == ["Redhead"]
+
+
 def test_lineage(store: AssetStore):
     base = store.ingest_bytes(_png("white"), kind="image", mime="image/png")
     edited = store.ingest_bytes(

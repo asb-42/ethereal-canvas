@@ -113,6 +113,11 @@ class BackendAdapter:
         if kwargs and not hasattr(backend, "generate_image"):
             kwargs = {}
         return backend.edit(prompt, input_path, **kwargs)
+
+    def last_prompt_rewrite(self):
+        """The most recent rewrite outcome on the T2I backend, if any."""
+        backend = self.backends.get('t2i')
+        return getattr(backend, "last_prompt_rewrite", None)
     
     def _get_inpaint_backend(self):
         """Lazy load the Inpaint backend.

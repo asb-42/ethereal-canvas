@@ -28,11 +28,12 @@ the port leaves localhost. Interactive docs at `/docs` (OpenAPI at
 | POST | `/v1/jobs/upload` | Bearer | enqueue a job that needs a reference image (I2V/edit/compose); multipart `spec` JSON + optional `file` |
 | GET | `/v1/jobs` | Bearer | list jobs (`?status=queued|running|done|failed|cancelled`) |
 | GET | `/v1/jobs/{id}` | Bearer | one job's state and result |
-| GET | `/v1/jobs/{id}/events` | Bearer* | **SSE** stream: `snapshot`, `started`, `progress`, `done`, `error`, `cancelled` |
+| GET | `/v1/jobs/{id}/events` | Bearer* | **SSE** stream: `snapshot`, `queued`, `started`, `progress`, `log`, `done`, `error`, `cancelled` |
 | POST | `/v1/jobs/{id}/cancel` | Bearer | cancel (queued: immediate; running: best-effort) |
 | POST | `/v1/jobs/{id}/retry` | Bearer | re-enqueue the same spec as a new job |
 | GET | `/v1/files/{name}` | Bearer | download a generated file (image, video or audio; type from suffix) |
-| GET | `/v1/assets` | Bearer | list/filter/sort assets (`q`, `kind`, `model_id`, `tag`, `seed`, `sort`, `limit`, `cursor`) |
+| GET | `/v1/assets` | Bearer | list/filter/sort assets (`q`, `kind`, `model_id`, `tag`, `seed`, `sort`, `limit`, `cursor`); `q` and `tag` match substrings |
+| GET | `/v1/assets/tags` | Bearer | distinct tag names (`?q=` substring), for autocomplete |
 | GET | `/v1/assets/stats` | Bearer | library statistics (count, bytes, kinds) |
 | POST | `/v1/assets` | Bearer | upload/ingest a file (multipart `file`) |
 | GET | `/v1/assets/{id}` | Bearer | asset record (metadata + parameters) |
@@ -45,6 +46,10 @@ the port leaves localhost. Interactive docs at `/docs` (OpenAPI at
 | POST | `/v1/assets/{id}/reproduce` | Bearer | enqueue an identical generation (records lineage) |
 | PATCH | `/v1/assets/{id}` | Bearer | add/remove tags, pin |
 | DELETE | `/v1/assets/{id}` | Bearer | soft delete (`?hard=true` to remove the blob) |
+| GET | `/v1/catalog/license` | Bearer | a model/component's licence name, URL, acceptance and review state |
+| POST | `/v1/catalog/accept` | Bearer | record acceptance of those terms (the UI's Accept button) |
+| POST | `/v1/catalog/download` | Bearer | start a background weight download (licence must be accepted) |
+| GET | `/v1/catalog/download` | Bearer | download state for `?id=` (`idle|downloading|done|error`, `present`) |
 
 \* SSE cannot send an `Authorization` header from a browser `EventSource`, so
 `/v1/jobs/{id}/events` also accepts `?token=<token>`.
@@ -147,5 +152,11 @@ curl -H "Authorization: Bearer $T" -X POST $B/v1/edit \
   (`[{id, weight?, order?}]` — validated against the registry before the job
   is queued).
 - `GET /v1/models` returns `registry` (models/components with capability and
-  availability) alongside the legacy `loaded` model names.
+  availability) alongside the legacy `loaded` model names. Each entry also
+  carries `license` (`name`, `url`, `known`, `requires_review`, `accepted`) so
+  the UI can show the upstream terms and offer Accept/Download instead of
+  requiring `scripts/accept_model_license.py` up front. Job results include the
+  produced `asset_id`/`files` (and, when rewriting ran, `prompt_rewrite`), and
+  the SSE stream carries `log` events for our own backend notices (e.g. missing
+  rewriter weights); third-party INFO logging is filtered out.
 - First call loads weights (~4 min), then stays resident like the UI.

@@ -370,18 +370,26 @@ class AssetIndex:
             where.append("a.seed = ?")
             params.append(seed)
         if q:
+            # Free-text search covers the prompt *and* the tags, so "Red" finds
+            # an asset tagged "Redhead".
             match = _fts_query(q) if self.fts else None
+            tag_like = f"%{q}%"
             if match:
                 where.append(
-                    "a.rowid IN (SELECT rowid FROM assets_fts "
-                    "WHERE assets_fts MATCH ?)")
-                params.append(match)
+                    "(a.rowid IN (SELECT rowid FROM assets_fts "
+                    "WHERE assets_fts MATCH ?) "
+                    "OR EXISTS (SELECT 1 FROM tags t "
+                    "WHERE t.asset_id=a.id AND t.tag LIKE ?))")
+                params.extend([match, tag_like])
             else:
-                where.append("a.prompt LIKE ?")
-                params.append(f"%{q}%")
+                where.append(
+                    "(a.prompt LIKE ? OR EXISTS (SELECT 1 FROM tags t "
+                    "WHERE t.asset_id=a.id AND t.tag LIKE ?))")
+                params.extend([f"%{q}%", tag_like])
         if tag:
-            where.append("EXISTS (SELECT 1 FROM tags t WHERE t.asset_id=a.id AND t.tag=?)")
-            params.append(tag)
+            where.append("EXISTS (SELECT 1 FROM tags t "
+                         "WHERE t.asset_id=a.id AND t.tag LIKE ?)")
+            params.append(f"%{tag}%")
 
         if cursor:
             try:
@@ -414,6 +422,18 @@ class AssetIndex:
             rows = self._conn.execute(
                 "SELECT * FROM assets WHERE deleted_at IS NOT NULL").fetchall()
         return [self._to_dict(r) for r in rows]
+
+    def distinct_tags(self, q: Optional[str] = None, limit: int = 200) -> list[str]:
+        sql = "SELECT DISTINCT tag FROM tags"
+        params: list[Any] = []
+        if q:
+            sql += " WHERE tag LIKE ?"
+            params.append(f"%{q}%")
+        sql += " ORDER BY tag LIMIT ?"
+        params.append(max(1, min(int(limit), 1000)))
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [r["tag"] for r in rows]
 
     def expired(self, cutoff_iso: str) -> list[dict]:
         """Live, unpinned assets created before ``cutoff_iso``."""

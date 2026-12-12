@@ -34,6 +34,20 @@ def license_permitted(license_key: str) -> bool:
     return bool(info.get("known") and not info.get("requires_review"))
 
 
+def license_info(license_key: str) -> dict:
+    """Human-facing licence details for the UI (name, URL, accepted state)."""
+    from modules.runtime import model_access
+    info = model_access.terms_for(license_key)
+    return {
+        "key": info.get("model_id"),
+        "name": info.get("license"),
+        "url": info.get("url"),
+        "known": bool(info.get("known")),
+        "requires_review": bool(info.get("requires_review")),
+        "accepted": model_access.is_accepted(license_key),
+    }
+
+
 def _env_ok(requires_env: Mapping[str, str]) -> bool:
     """Whether an entry's ``requires_env`` gate is satisfied."""
     return all(os.environ.get(key) == value
@@ -186,17 +200,23 @@ class Registry:
 
     # ---------------------------------------------------------------- export
     def to_public_dict(self) -> dict:
-        return {
-            "models": [
-                m.to_public_dict(license_known=license_permitted(m.license_key))
-                for m in sorted(self.models.values(), key=lambda m: m.id)
-            ],
-            "components": [
-                c.to_public_dict(license_known=license_permitted(c.license_key))
-                for c in sorted(self.components.values(), key=lambda c: c.id)
-            ],
-            "sources": list(self.sources),
-        }
+        models = []
+        for model in sorted(self.models.values(), key=lambda m: m.id):
+            entry = model.to_public_dict(
+                license_known=license_permitted(model.license_key))
+            entry["license_key"] = model.license_key
+            entry["license"] = license_info(model.license_key)
+            models.append(entry)
+        components = []
+        for comp in sorted(self.components.values(), key=lambda c: c.id):
+            entry = comp.to_public_dict(
+                license_known=license_permitted(comp.license_key))
+            entry["license_key"] = comp.license_key
+            entry["license"] = license_info(comp.license_key)
+            entry["source"] = comp.source
+            components.append(entry)
+        return {"models": models, "components": components,
+                "sources": list(self.sources)}
 
 
 _default: Optional[Registry] = None

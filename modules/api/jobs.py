@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -40,6 +41,41 @@ EVENT_PROGRESS = "progress"
 EVENT_DONE = "done"
 EVENT_ERROR = "error"
 EVENT_CANCELLED = "cancelled"
+EVENT_LOG = "log"
+
+
+#: Loggers whose INFO records are worth showing in the job stream. WARNING and
+#: above from any ``modules.*`` logger is always forwarded; INFO is limited to
+#: these because diffusers/transformers are very chatty at that level.
+_JOB_LOG_INFO_LOGGERS = (
+    "modules.backends.prompt_rewriter",
+    "modules.backends.image_21",
+)
+
+
+class _JobLogHandler(logging.Handler):
+    """Forward this application's log records to a job's event stream.
+
+    Third-party loggers are ignored so the queue stays readable; the point is
+    to surface our own notices (e.g. "prompt rewriter weights not on disk")
+    that would otherwise only reach the terminal.
+    """
+
+    def __init__(self, emit: Callable[[str, str], None]):
+        super().__init__(level=logging.INFO)
+        self._emit = emit
+        self.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if not record.name.startswith("modules."):
+            return
+        if record.levelno < logging.WARNING and not record.name.startswith(
+                _JOB_LOG_INFO_LOGGERS):
+            return
+        try:
+            self._emit(record.levelname.lower(), self.format(record))
+        except Exception:  # a log sink must never break a job
+            pass
 
 
 class JobNotFound(KeyError):
@@ -74,6 +110,7 @@ class Job:
             "id": self.id,
             "task": self.task,
             "status": self.status,
+            "prompt": (self.spec or {}).get("prompt"),
             "priority": self.priority,
             "progress": {"step": self.progress[0], "total": self.progress[1]},
             "created_at": self.created_at,
@@ -239,6 +276,20 @@ class JobManager:
             job.progress = (int(step), int(total))
             self._emit(job, EVENT_PROGRESS, {"step": int(step), "total": int(total)})
 
+        def job_log(level: str, message: str) -> None:
+            self._emit(job, EVENT_LOG, {"level": level, "message": message})
+
+        handler = _JobLogHandler(job_log)
+        root = logging.getLogger()
+        root.addHandler(handler)
+        # The notice loggers must actually emit INFO for the handler to see it;
+        # the root logger defaults to WARNING and there is no logging config.
+        saved_levels: dict[str, int] = {}
+        for name in _JOB_LOG_INFO_LOGGERS:
+            logger = logging.getLogger(name)
+            if logger.getEffectiveLevel() > logging.INFO:
+                saved_levels[name] = logger.level
+                logger.setLevel(logging.INFO)
         try:
             result = await asyncio.to_thread(self._runner, job, progress)
             if job.cancel_token.cancelled:
@@ -254,6 +305,9 @@ class JobManager:
             job.error = f"{type(exc).__name__}: {exc}"
             self._emit(job, EVENT_ERROR, {"error": job.error})
         finally:
+            root.removeHandler(handler)
+            for name, level in saved_levels.items():
+                logging.getLogger(name).setLevel(level)
             job.finished_at = time.time()
             self._bus.close(job.id)
 

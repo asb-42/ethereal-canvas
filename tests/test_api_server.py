@@ -65,6 +65,41 @@ def test_health_requires_token():
     assert r.json()["status"] == "ok"
 
 
+def test_models_expose_license_and_tags_endpoint():
+    models = client.get("/v1/models", headers=AUTH).json()["registry"]["models"]
+    qwen = next(m for m in models if m["id"] == "Qwen/Qwen-Image-2.1")
+    assert qwen["license"]["name"]
+    assert qwen["license"]["url"]
+    assert isinstance(qwen["license"]["accepted"], bool)
+    assert isinstance(client.get("/v1/assets/tags", headers=AUTH).json()["tags"], list)
+
+
+def test_catalog_license_and_accept(monkeypatch, tmp_path):
+    from modules.runtime import model_access
+
+    monkeypatch.setattr(model_access, "ACCEPTANCE_FILE", tmp_path / "acc.json")
+
+    info = client.get("/v1/catalog/license?id=ethereal/demo", headers=AUTH).json()
+    assert info["license"]["known"] is True
+    assert info["license"]["name"]
+
+    r = client.post("/v1/catalog/accept", headers=AUTH, json={"id": "ethereal/demo"})
+    assert r.status_code == 200, r.text
+    assert r.json()["accepted"]["accepted_at"]
+
+    again = client.get("/v1/catalog/license?id=ethereal/demo", headers=AUTH).json()
+    assert again["license"]["accepted"] is True
+
+
+def test_catalog_accept_rejects_review_required(monkeypatch, tmp_path):
+    from modules.runtime import model_access
+
+    monkeypatch.setattr(model_access, "ACCEPTANCE_FILE", tmp_path / "acc.json")
+    r = client.post("/v1/catalog/accept", headers=AUTH,
+                    json={"id": "MiniMaxAI/MiniMax-H3"})
+    assert r.status_code == 409
+
+
 def test_spa_is_served_when_built():
     # frontend/dist is committed, so the app is mounted at "/".
     r = client.get("/")

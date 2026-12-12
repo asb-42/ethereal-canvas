@@ -178,6 +178,57 @@ def test_event_stream_yields_progress_then_close():
     _run(scenario())
 
 
+def test_job_public_includes_prompt():
+    async def scenario():
+        mgr = JobManager(_runner([]))
+        await mgr.start()
+        job = mgr.submit({"prompt": "a lighthouse"}, task="text_to_image")
+        await _drain(mgr)
+        await mgr.stop()
+        assert job.public()["prompt"] == "a lighthouse"
+    _run(scenario())
+
+
+def test_job_log_captures_module_warnings():
+    async def scenario():
+        def runner(job, progress):
+            import logging
+
+            logging.getLogger("modules.test.something").warning("rewriter missing")
+            return {}
+
+        mgr = JobManager(runner)
+        await mgr.start()
+        job = mgr.submit({"prompt": "x"})
+        await _drain(mgr)
+        await mgr.stop()
+        logs = [e for e in mgr.events(job.id) if e["type"] == "log"]
+        assert logs and "rewriter missing" in logs[-1]["data"]["message"]
+    _run(scenario())
+
+
+def test_job_log_keeps_rewriter_info_but_not_third_party_noise():
+    async def scenario():
+        def runner(job, progress):
+            import logging
+
+            logging.getLogger("modules.backends.prompt_rewriter").info(
+                "prompt rewritten")
+            logging.getLogger("diffusers").info("noisy step")
+            return {}
+
+        mgr = JobManager(runner)
+        await mgr.start()
+        job = mgr.submit({"prompt": "x"})
+        await _drain(mgr)
+        await mgr.stop()
+        messages = [e["data"]["message"] for e in mgr.events(job.id)
+                    if e["type"] == "log"]
+        assert any("prompt rewritten" in m for m in messages)
+        assert not any("noisy step" in m for m in messages)
+    _run(scenario())
+
+
 def test_unknown_job_raises():
     async def scenario():
         mgr = JobManager(_runner([]))
